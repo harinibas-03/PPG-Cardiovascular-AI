@@ -98,9 +98,10 @@ def parse_and_validate_upload(
     file_id = filename
     device_bpm: Optional[float] = None
     channel_used = primary_channel
+    demographics_found: Dict[str, Any] = {}
 
     if fname_lower.endswith(".csv") or fname_lower.endswith(".txt"):
-        sig, fs_found, fid_found, bpm_found, ch_found = _parse_csv(
+        sig, fs_found, fid_found, bpm_found, ch_found, demo_found = _parse_csv(
             content_bytes, filename, primary_channel=primary_channel
         )
         raw_signal = sig
@@ -111,9 +112,10 @@ def parse_and_validate_upload(
             device_bpm = bpm_found
         if ch_found:
             channel_used = ch_found
+        demographics_found = demo_found
 
     elif fname_lower.endswith(".json"):
-        sig, fs_found, fid_found, bpm_found, ch_found = _parse_json(
+        sig, fs_found, fid_found, bpm_found, ch_found, demo_found = _parse_json(
             content_bytes, filename, primary_channel=primary_channel, fallback_fs=manual_fs
         )
         raw_signal = sig
@@ -124,6 +126,7 @@ def parse_and_validate_upload(
             device_bpm = bpm_found
         if ch_found:
             channel_used = ch_found
+        demographics_found = demo_found
 
     # 3. Determine Effective Sampling Rate
     fs_auto_detected = False
@@ -197,6 +200,7 @@ def parse_and_validate_upload(
         "n_samples": total_len,
         "channel_used": channel_used,
         "warnings": warnings,
+        "demographics": demographics_found,
     }
 
 
@@ -204,7 +208,7 @@ def _parse_csv(
     content_bytes: bytes,
     filename: str,
     primary_channel: str = "g",
-) -> Tuple[np.ndarray, Optional[float], Optional[str], Optional[float], str]:
+) -> Tuple[np.ndarray, Optional[float], Optional[str], Optional[float], str, Dict[str, Any]]:
     """Parse a CSV byte payload into signal and metadata."""
     try:
         # Detect delimiter and read DataFrame
@@ -224,17 +228,29 @@ def _parse_csv(
     fs_found: Optional[float] = None
     file_id_found: Optional[str] = None
     bpm_found: Optional[float] = None
+    demographics_found: Dict[str, Any] = {}
+
+    fs_aliases = (
+        "sampling_rate", "sampling_frequency", "fs", "frequency_hz",
+        "sample_rate", "samplingrate", "samplerate", "rate_hz", "rate",
+        "hz", "freq", "frequency", "sampling_rate_hz", "samplingrate_hz", "samplerate_hz", "fs_hz",
+    )
+    time_aliases = (
+        "t", "time", "timestamp", "timestamps", "time_ms", "time_s",
+        "sec", "seconds", "s", "ms", "milliseconds", "msec", "elapsed", "t_sec",
+        "time_seconds", "time_second", "time_sec", "t_seconds", "timestamp_s", "timestamps_s",
+    )
 
     for col in df.columns:
         c_clean = str(col).strip().lower()
-        if c_clean in ("sampling_rate", "sampling_frequency", "fs", "frequency_hz"):
+        if c_clean in fs_aliases:
             try:
                 fs_val = float(df[col].dropna().iloc[0])
                 if 5.0 <= fs_val <= 1000.0:
                     fs_found = fs_val
             except Exception:
                 pass
-        elif c_clean in ("file_id", "recording_id", "patient_id", "id"):
+        elif c_clean in ("file_id", "recording_id", "patient_id", "id", "patient_identifier"):
             try:
                 file_id_found = str(df[col].dropna().iloc[0])
             except Exception:
@@ -246,9 +262,34 @@ def _parse_csv(
                     bpm_found = bpm_val
             except Exception:
                 pass
+        elif c_clean in ("age", "patient_age", "age_years", "age_yr", "patient_age_years"):
+            try:
+                demographics_found["age"] = float(df[col].dropna().iloc[0])
+            except Exception:
+                pass
+        elif c_clean in ("sex", "gender"):
+            try:
+                demographics_found["sex"] = str(df[col].dropna().iloc[0]).strip().capitalize()
+            except Exception:
+                pass
+        elif c_clean in ("height", "height_cm"):
+            try:
+                demographics_found["height"] = float(df[col].dropna().iloc[0])
+            except Exception:
+                pass
+        elif c_clean in ("weight", "weight_kg"):
+            try:
+                demographics_found["weight"] = float(df[col].dropna().iloc[0])
+            except Exception:
+                pass
+        elif c_clean in ("bmi", "body_mass_index", "bmi_kg_m2", "bmi_value"):
+            try:
+                demographics_found["bmi"] = float(df[col].dropna().iloc[0])
+            except Exception:
+                pass
 
     # Check for timestamp column to calculate sampling rate if not directly specified
-    time_cols = [c for c in df.columns if str(c).strip().lower() in ("t", "time", "timestamp", "timestamps", "time_ms", "time_s")]
+    time_cols = [c for c in df.columns if str(c).strip().lower() in time_aliases]
     if fs_found is None and time_cols:
         t_col = time_cols[0]
         try:
@@ -258,22 +299,28 @@ def _parse_csv(
                 pos_dt = dt[dt > 0]
                 if len(pos_dt) > 0:
                     med_dt = float(np.median(pos_dt))
-                    if med_dt > 1.0:  # milliseconds
+                    if "ms" in t_col.lower() or "milli" in t_col.lower() or med_dt > 5.0:
                         computed_fs = 1000.0 / med_dt
-                    else:  # seconds
+                    else:
                         computed_fs = 1.0 / med_dt
                     if 5.0 <= computed_fs <= 1000.0:
                         fs_found = computed_fs
         except Exception:
             pass
 
-    # Select signal column
+    # Select signal column (exclude metadata and demographic columns)
     meta_names = {
-        "sampling_rate", "sampling_frequency", "fs", "frequency_hz",
-        "file_id", "recording_id", "patient_id", "id",
+        "sampling_rate", "sampling_frequency", "fs", "frequency_hz", "sampling_rate_hz", "samplingrate_hz", "samplerate_hz", "fs_hz",
+        "sample_rate", "samplingrate", "samplerate", "rate_hz", "rate", "hz", "freq", "frequency",
+        "file_id", "recording_id", "patient_id", "id", "patient_identifier", "patient_data_type",
         "bpm", "heart_rate", "device_bpm", "hr",
-        "t", "time", "timestamp", "timestamps", "time_ms", "time_s",
+        "t", "time", "timestamp", "timestamps", "time_ms", "time_s", "time_seconds", "time_second", "time_sec", "t_seconds",
+        "sec", "seconds", "s", "ms", "milliseconds", "msec", "elapsed", "t_sec", "duration_seconds", "duration_sec", "duration",
         "accel_x", "accel_y", "accel_z", "x", "y", "z",
+        "age", "sex", "gender", "height", "weight", "bmi", "sbp", "dbp", "bp",
+        "age_years", "age_yr", "height_cm", "weight_kg", "bmi_kg_m2",
+        "hypertension_history", "diabetes_status", "fasting_glucose_mg_dl", "smoking_status",
+        "family_history", "allergies", "primary_care_status", "recording_device", "data_ingestion_source",
     }
 
     # Preferred optical candidate names in order of priority
@@ -308,7 +355,7 @@ def _parse_csv(
         raise UploadValidationError(f"Could not convert column '{selected_col}' to numeric PPG amplitude: {e}")
 
     channel_name = str(selected_col)
-    return sig_arr, fs_found, file_id_found, bpm_found, channel_name
+    return sig_arr, fs_found, file_id_found, bpm_found, channel_name, demographics_found
 
 
 def _parse_json(
@@ -316,13 +363,15 @@ def _parse_json(
     filename: str,
     primary_channel: str = "g",
     fallback_fs: float = 30.0,
-) -> Tuple[np.ndarray, Optional[float], Optional[str], Optional[float], str]:
+) -> Tuple[np.ndarray, Optional[float], Optional[str], Optional[float], str, Dict[str, Any]]:
     """Parse a JSON byte payload (Spandan raw, subset, or generic array) into signal and metadata."""
     try:
         text = content_bytes.decode("utf-8", errors="replace")
         data = json.loads(text)
     except Exception as e:
         raise UploadValidationError(f"Could not parse JSON file: {e}")
+
+    demographics_found: Dict[str, Any] = {}
 
     # Case 1: List of records -> extract first record
     if isinstance(data, list):
@@ -331,7 +380,7 @@ def _parse_json(
         if isinstance(data[0], (int, float)):
             # Case 1A: Simple raw 1D array of PPG samples [12.0, 14.5, ...]
             arr = np.asarray(data, dtype=np.float32)
-            return arr, None, filename, None, "1D array"
+            return arr, None, filename, None, "1D array", demographics_found
         else:
             # List of dictionary records, take record 0
             rec = data[0]
@@ -340,13 +389,45 @@ def _parse_json(
     else:
         raise UploadValidationError(f"Unsupported JSON root type '{type(data).__name__}'. Expected object or array.")
 
+    # Demographic extraction from rec
+    for demo_k in ("age", "patient_age"):
+        if demo_k in rec:
+            try:
+                demographics_found["age"] = float(rec[demo_k])
+            except Exception:
+                pass
+    for demo_k in ("sex", "gender"):
+        if demo_k in rec:
+            try:
+                demographics_found["sex"] = str(rec[demo_k]).strip().capitalize()
+            except Exception:
+                pass
+    for demo_k in ("height", "height_cm"):
+        if demo_k in rec:
+            try:
+                demographics_found["height"] = float(rec[demo_k])
+            except Exception:
+                pass
+    for demo_k in ("weight", "weight_kg"):
+        if demo_k in rec:
+            try:
+                demographics_found["weight"] = float(rec[demo_k])
+            except Exception:
+                pass
+    for demo_k in ("bmi", "body_mass_index"):
+        if demo_k in rec:
+            try:
+                demographics_found["bmi"] = float(rec[demo_k])
+            except Exception:
+                pass
+
     # Case 2: Processed Spandan subset dictionary {"file_id": ..., "sampling_rate": ..., "signal": [...], "bpm": ...}
     if "signal" in rec and isinstance(rec["signal"], (list, np.ndarray)):
         arr = np.asarray(rec["signal"], dtype=np.float32)
         fs = float(rec["sampling_rate"]) if "sampling_rate" in rec else None
         fid = str(rec.get("file_id", filename))
         bpm = float(rec["bpm"]) if "bpm" in rec and rec["bpm"] is not None else None
-        return arr, fs, fid, bpm, "signal"
+        return arr, fs, fid, bpm, "signal", demographics_found
 
     # Case 3: Raw Spandan dictionary with optical/accelerometer payload {"file_id": ..., "bpm": ..., "ppg": [...]}
     if "ppg" in rec:
@@ -356,7 +437,7 @@ def _parse_json(
         fs = parsed["sampling_rate"]
         fid = parsed["file_id"]
         bpm = parsed["bpm"] if not np.isnan(parsed.get("bpm", np.nan)) else None
-        return arr, fs, fid, bpm, primary_channel
+        return arr, fs, fid, bpm, primary_channel, demographics_found
 
     # Case 4: Generic dictionary with other common PPG keys
     for cand in ("ppg", "data", "values", "samples", "waveform", "amplitudes"):
@@ -367,7 +448,7 @@ def _parse_json(
             )
             fid = str(rec.get("file_id", filename))
             bpm = float(rec["bpm"]) if "bpm" in rec and rec["bpm"] is not None else None
-            return arr, fs, fid, bpm, cand
+            return arr, fs, fid, bpm, cand, demographics_found
 
     raise UploadValidationError(
         "Could not locate PPG amplitude values in JSON. Expected keys: 'signal', 'ppg', or 'data'."

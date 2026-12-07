@@ -15,6 +15,7 @@ import sys
 import io
 import json
 import base64
+from datetime import datetime
 import joblib
 import numpy as np
 import pandas as pd
@@ -41,6 +42,12 @@ def resolve_project_path(rel_path: str) -> str:
         return os.path.abspath(candidate)
     return os.path.join(PROJECT_ROOT, rel_path)
 
+
+def render_html(html_str: str) -> None:
+    """Render multi-line HTML cleanly in Streamlit without CommonMark indented-code-block escaping."""
+    cleaned = "\n".join(line.lstrip() for line in html_str.splitlines() if line.strip())
+    st.markdown(cleaned, unsafe_allow_html=True)
+
 # Core library imports
 from arohan_ppg_cvd.preprocessing.filters import clean_ppg_signal
 from arohan_ppg_cvd.preprocessing.normalization import normalize_signal
@@ -59,6 +66,7 @@ from arohan_ppg_cvd.models.multimodal_schema import (
     MultimodalPatientRecord,
     MultimodalFusionCoordinator,
 )
+from arohan_ppg_cvd.rag import ArohanRAGPipeline, ModelContextAdapter
 
 # Page Configuration
 st.set_page_config(
@@ -70,13 +78,13 @@ st.set_page_config(
 
 # Initialize Session State
 if "current_page" not in st.session_state:
-    st.session_state["current_page"] = "dashboard"  # 'overview' or 'dashboard'
+    st.session_state["current_page"] = "overview"  # Default landing page: 'overview' or 'dashboard'
 
 if "active_nav" not in st.session_state:
     st.session_state["active_nav"] = "Dashboard"
 
 if "active_scenario" not in st.session_state:
-    st.session_state["active_scenario"] = "Healthy — Baseline"
+    st.session_state["active_scenario"] = "Active Recording (Live Model)"
 
 if "uploaded_patient_data" not in st.session_state:
     st.session_state["uploaded_patient_data"] = None
@@ -85,15 +93,15 @@ if "uploaded_patient_data" not in st.session_state:
 def get_logo_b64(preferred="dark"):
     """Load Arohan logo as base64 string for crisp HTML rendering."""
     asset_dir = resolve_project_path("dashboard/assets")
-    if preferred == "dark":
-        p = os.path.join(asset_dir, "arohan_logo_dark_badge.png")
-    else:
-        p = os.path.join(asset_dir, "arohan_logo.png")
-    if not os.path.exists(p):
-        p = os.path.join(asset_dir, "arohan_logo_dark_badge.png")
-    if os.path.exists(p):
-        with open(p, "rb") as f:
-            return base64.b64encode(f.read()).decode()
+    candidates = [
+        os.path.join(asset_dir, "arohan_logo_full.jpg"),
+        os.path.join(asset_dir, "arohan_logo_dark_badge.png"),
+        os.path.join(asset_dir, "arohan_logo.png"),
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                return base64.b64encode(f.read()).decode()
     return ""
 
 # Cached Model Loader for All 3 Arohan AI Models
@@ -146,6 +154,17 @@ def load_all_models():
         models["errors"]["synthetic"] = f"Model file not found: {syn_path}"
 
     return models
+
+@st.cache_resource(show_spinner=False)
+def load_rag_pipeline():
+    """Initialize and index the Arohan RAG medical knowledge base."""
+    kb_path = resolve_project_path("knowledge_base")
+    rag = ArohanRAGPipeline(knowledge_base_dir=kb_path)
+    try:
+        rag.initialize_and_index()
+    except Exception as e:
+        print(f"Warning: RAG indexing encountered an issue: {e}")
+    return rag
 
 @st.cache_data(show_spinner=False)
 def load_default_spandan_signal():
@@ -278,6 +297,13 @@ if st.session_state["current_page"] == "overview":
             background-color: #f8fafc !important;
             color: #0f172a !important;
         }
+        /* Hide sidebar completely on Patient Overview */
+        [data-testid="stSidebar"], section[data-testid="stSidebar"] {
+            display: none !important;
+        }
+        [data-testid="collapsedControl"] {
+            display: none !important;
+        }
         /* Top Navigation Bar */
         .overview-nav {
             display: flex;
@@ -331,45 +357,90 @@ if st.session_state["current_page"] == "overview":
             margin: 0 auto 36px auto;
             line-height: 1.6;
         }
-        .dropzone-container {
-            border: 2px dashed #93c5fd;
-            border-radius: 16px;
-            background-color: #ffffff;
-            padding: 40px 30px;
-            margin: 0 auto 28px auto;
-            transition: all 0.2s ease;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.02);
+        /* Direct, unified styling for Streamlit's native file dropzone */
+        .st-key-patient_overview_uploader {
+            margin: 0 auto !important;
+            width: 100% !important;
         }
-        .dropzone-container:hover {
-            border-color: #3b82f6;
-            background-color: #fafcff;
+        .st-key-patient_overview_uploader [data-testid="stFileUploader"] {
+            width: 100% !important;
         }
-        .upload-icon-circle {
-            width: 56px;
-            height: 56px;
-            background-color: #eff6ff;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            margin: 0 auto 16px auto;
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] {
+            border: 2px dashed #93c5fd !important;
+            border-radius: 16px !important;
+            background-color: #ffffff !important;
+            padding: 40px 30px !important;
+            margin: 0 auto !important;
+            text-align: center !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            cursor: pointer !important;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.02) !important;
+            transition: all 0.2s ease !important;
+            min-height: 220px !important;
         }
-        .dropzone-title {
-            font-size: 1.15rem;
-            font-weight: 700;
-            color: #0f172a;
-            margin-bottom: 6px;
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"]:hover {
+            border-color: #3b82f6 !important;
+            background-color: #fafcff !important;
         }
-        .dropzone-sub {
-            font-size: 0.92rem;
-            color: #64748b;
-            margin-bottom: 14px;
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"]::before {
+            content: "" !important;
+            display: block !important;
+            width: 56px !important;
+            height: 56px !important;
+            background-color: #eff6ff !important;
+            border-radius: 50% !important;
+            margin: 0 auto 16px auto !important;
+            background-repeat: no-repeat !important;
+            background-position: center !important;
+            background-size: 28px 28px !important;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242'/%3E%3Cpath d='M12 12v9'/%3E%3Cpath d='m16 16-4-4-4 4'/%3E%3C/svg%3E") !important;
         }
-        .dropzone-formats {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: #94a3b8;
-            letter-spacing: 0.05em;
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] button {
+            display: none !important;
+        }
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] span {
+            font-size: 0 !important;
+            line-height: 1 !important;
+            display: block !important;
+            text-align: center !important;
+        }
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] span::before {
+            content: "Click to upload a clinical report" !important;
+            font-size: 1.15rem !important;
+            font-weight: 700 !important;
+            color: #0f172a !important;
+            display: block !important;
+            margin-bottom: 6px !important;
+            letter-spacing: normal !important;
+            font-family: inherit !important;
+        }
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] span::after {
+            content: "or drag and drop a file into the upload dialog" !important;
+            font-size: 0.92rem !important;
+            font-weight: 400 !important;
+            color: #64748b !important;
+            display: block !important;
+            margin-bottom: 14px !important;
+            letter-spacing: normal !important;
+            font-family: inherit !important;
+        }
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] small {
+            font-size: 0 !important;
+            line-height: 1 !important;
+            display: block !important;
+            text-align: center !important;
+        }
+        .st-key-patient_overview_uploader [data-testid="stFileUploadDropzone"] small::before {
+            content: "PDF  •  JPG  •  PNG  •  TXT  •  CSV / JSON" !important;
+            font-size: 0.85rem !important;
+            font-weight: 600 !important;
+            color: #94a3b8 !important;
+            letter-spacing: 0.05em !important;
+            display: block !important;
+            font-family: inherit !important;
         }
         .privacy-footer {
             font-size: 0.88rem;
@@ -407,6 +478,7 @@ if st.session_state["current_page"] == "overview":
     with h_col3:
         if st.button("Open Dashboard ➔", type="primary", use_container_width=True):
             st.session_state["current_page"] = "dashboard"
+            st.session_state["active_nav"] = "Dashboard"
             st.rerun()
 
     st.markdown("<hr style='border:none; border-top:1px solid #e2e8f0; margin:15px 0 40px 0;'/>", unsafe_allow_html=True)
@@ -434,29 +506,23 @@ if st.session_state["current_page"] == "overview":
     # Dotted Upload Box
     c_left, c_mid, c_right = st.columns([1, 4, 1])
     with c_mid:
-        st.markdown(
-            """
-            <div class='dropzone-container'>
-                <div class='upload-icon-circle'>
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/>
-                        <path d="M12 12v9"/>
-                        <path d="m16 16-4-4-4 4"/>
-                    </svg>
-                </div>
-                <div class='dropzone-title'>Click to upload a clinical report</div>
-                <div class='dropzone-sub'>or drag and drop a file into the upload dialog</div>
-                <div class='dropzone-formats'>PDF &nbsp;•&nbsp; JPG &nbsp;•&nbsp; PNG &nbsp;•&nbsp; TXT &nbsp;•&nbsp; CSV / JSON</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
         uploaded_file = st.file_uploader(
             "Upload clinical report or optical PPG waveform",
             type=["pdf", "jpg", "png", "txt", "csv", "json"],
             label_visibility="collapsed",
+            key="patient_overview_uploader",
         )
+
+        with st.expander("⚙️ Advanced Ingestion Settings (Sampling Frequency)", expanded=False):
+            ov_custom_fs = st.number_input(
+                "Manual Sampling Frequency Override (Hz) [0 = Auto-detect from file header / timestamps]",
+                min_value=0.0,
+                max_value=1000.0,
+                value=0.0,
+                step=1.0,
+                key="ov_fs_override",
+                help="Set to 0 to auto-detect from CSV/JSON columns (e.g. fs, sample_rate, timestamps). Enter a value (e.g. 10.0, 26.042, 30.0, 50.0, 100.0) if your recording lacks metadata."
+            )
 
         if uploaded_file is not None:
             fname = uploaded_file.name
@@ -465,7 +531,8 @@ if st.session_state["current_page"] == "overview":
 
             if ext in ["csv", "json"]:
                 try:
-                    parsed = parse_and_validate_upload(file_bytes, fname)
+                    manual_fs_param = ov_custom_fs if ov_custom_fs > 0 else 30.0
+                    parsed = parse_and_validate_upload(file_bytes, fname, manual_fs=manual_fs_param)
                     st.session_state["uploaded_patient_data"] = parsed
                     st.session_state["active_scenario"] = "Active Patient Upload"
                     
@@ -475,7 +542,8 @@ if st.session_state["current_page"] == "overview":
                     up_ext = PPGFeatureExtractor(default_fs=up_fs)
                     up_feats = up_ext.extract_from_signal(up_sig, fs=up_fs, file_id=fname)
                     
-                    st.success(f"✅ Optical PPG signal '{fname}' verified! Extracted {parsed['n_samples']} samples at {up_fs:.1f} Hz ({parsed['duration_sec']:.1f}s).")
+                    fs_mode = "Auto-detected" if parsed.get("fs_auto_detected", False) else "Manual / Default"
+                    st.success(f"✅ Optical PPG signal '{fname}' verified! Extracted {parsed['n_samples']} samples at {up_fs:.1f} Hz ({fs_mode}, {parsed['duration_sec']:.1f}s).")
                     
                     if up_feats:
                         hr_est = up_feats.get("hr_bpm", 0)
@@ -484,6 +552,8 @@ if st.session_state["current_page"] == "overview":
                     
                     if st.button("View Patient in Comprehensive Dashboard ➔", type="primary", use_container_width=True):
                         st.session_state["current_page"] = "dashboard"
+                        st.session_state["active_nav"] = "Dashboard"
+                        st.session_state["active_scenario"] = "Active Patient Upload"
                         st.rerun()
                 except UploadValidationError as ve:
                     st.error(f"❌ Upload Validation Error: {ve}")
@@ -500,7 +570,18 @@ if st.session_state["current_page"] == "overview":
                 st.success(f"📄 Clinical document '{fname}' ({ext.upper()}) received! Standard laboratory biomarker extraction activated.")
                 if st.button("Proceed to AI Intelligence Dashboard ➔", type="primary", use_container_width=True):
                     st.session_state["current_page"] = "dashboard"
+                    st.session_state["active_nav"] = "Dashboard"
                     st.rerun()
+
+        elif st.session_state.get("uploaded_patient_data") is not None:
+            up_rec = st.session_state["uploaded_patient_data"]
+            f_label = up_rec.get("file_id") or up_rec.get("document_name") or "active_patient"
+            st.info(f"📁 Active Patient Record: **{f_label}** is loaded in memory.")
+            if st.button("Return to Comprehensive Dashboard ➔", type="primary", use_container_width=True):
+                st.session_state["current_page"] = "dashboard"
+                st.session_state["active_nav"] = "Dashboard"
+                st.session_state["active_scenario"] = "Active Patient Upload"
+                st.rerun()
 
         st.markdown(
             """
@@ -530,9 +611,96 @@ else:
             color: #f1f5f9 !important;
         }
         /* Sidebar Styling */
-        [data-testid="stSidebar"] {
+        [data-testid="stSidebar"], section[data-testid="stSidebar"] {
+            display: block !important;
             background-color: #0A0D14 !important;
             border-right: 1px solid #1A2130 !important;
+        }
+        [data-testid="collapsedControl"] {
+            display: block !important;
+        }
+        /* Compact Sidebar Vertical Spacing */
+        [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+            gap: 0.15rem !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stElementContainer"] {
+            margin-bottom: 0px !important;
+        }
+        [data-testid="stSidebarUserContent"] {
+            padding-top: 0.75rem !important;
+            padding-left: 0.5rem !important;
+            padding-right: 0.5rem !important;
+        }
+        /* Sidebar Nav Buttons - Strictly Left Aligned & Compact */
+        [data-testid="stSidebar"] [data-testid="stButton"] button,
+        [data-testid="stSidebar"] div.stButton > button {
+            display: flex !important;
+            text-align: left !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            width: 100% !important;
+            background-color: transparent !important;
+            color: #cbd5e1 !important;
+            border: none !important;
+            border-left: 3px solid transparent !important;
+            border-radius: 0px 6px 6px 0px !important;
+            padding: 5px 12px !important;
+            min-height: 32px !important;
+            height: auto !important;
+            font-size: 0.85rem !important;
+            font-weight: 500 !important;
+            margin: 0 !important;
+            transition: all 0.12s ease-in-out !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] button > div {
+            display: flex !important;
+            justify-content: flex-start !important;
+            width: 100% !important;
+            text-align: left !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] button p {
+            text-align: left !important;
+            width: 100% !important;
+            margin: 0 !important;
+        }
+        [data-testid="stSidebar"] div.stButton > button:hover {
+            background-color: #141c2b !important;
+            color: #ffffff !important;
+            border-left: 3px solid #38bdf8 !important;
+        }
+        [data-testid="stSidebar"] div.stButton > button[kind="primary"] {
+            background-color: #0f1f38 !important;
+            color: #ffffff !important;
+            border: none !important;
+            border-left: 3px solid #38bdf8 !important;
+            font-weight: 700 !important;
+        }
+        [data-testid="stSidebar"] div.stButton > button[kind="primary"] p {
+            color: #ffffff !important;
+            font-weight: 700 !important;
+        }
+        [data-testid="stSidebar"] div.stButton > button[kind="secondary"] p {
+            color: #cbd5e1 !important;
+        }
+        [data-testid="stSidebar"] div.stButton > button[kind="secondary"]:hover p {
+            color: #ffffff !important;
+        }
+        /* Top Bar Pill Buttons */
+        div[data-testid="stHorizontalBlock"]:first-of-type div.stButton > button {
+            background-color: #121824 !important;
+            color: #e2e8f0 !important;
+            border: 1px solid #1E2738 !important;
+            border-radius: 20px !important;
+            padding: 4px 12px !important;
+            font-size: 0.78rem !important;
+            font-weight: 500 !important;
+            height: 36px !important;
+            white-space: nowrap !important;
+        }
+        div[data-testid="stHorizontalBlock"]:first-of-type div.stButton > button:hover {
+            background-color: #1c2638 !important;
+            border-color: #38bdf8 !important;
+            color: #ffffff !important;
         }
         /* Top Breadcrumb & Status Bar */
         .top-status-bar {
@@ -627,12 +795,12 @@ else:
             font-weight: 700;
         }
         .sidebar-category-header {
-            font-size: 0.70rem;
+            font-size: 0.68rem;
             font-weight: 700;
             letter-spacing: 0.1em;
             color: #64748b;
             text-transform: uppercase;
-            margin: 18px 0 6px 12px;
+            margin: 10px 0 2px 10px;
         }
         </style>
         """,
@@ -648,60 +816,74 @@ else:
         if logo_b64:
             st.markdown(
                 f"""
-                <div style='text-align:center; padding: 10px 0 15px 0;'>
-                    <img src='data:image/png;base64,{logo_b64}' style='width:90px; border-radius:6px; background:#fff; padding:4px;'/>
+                <div style='text-align:center; padding: 10px 0 16px 0;'>
+                    <div style='background:#ffffff; border-radius:8px; padding:6px 14px; display:inline-block; box-shadow:0 2px 8px rgba(0,0,0,0.25);'>
+                        <img src='data:image/jpeg;base64,{logo_b64}' style='width:95px; display:block;'/>
+                    </div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
         else:
-            st.markdown("<h3 style='text-align:center;'>🫀 Arohan</h3>", unsafe_allow_html=True)
+            st.markdown("<h3 style='text-align:center;'>Arohan</h3>", unsafe_allow_html=True)
 
-        st.markdown("<div class='sidebar-category-header'>MONITOR</div>", unsafe_allow_html=True)
-        nav_monitor = st.radio(
-            "Monitor Nav",
-            ["Dashboard", "Live Waveforms"],
-            key="nav_monitor",
-            label_visibility="collapsed",
-        )
+        current_active = st.session_state.get("active_nav", "Dashboard")
 
-        st.markdown("<div class='sidebar-category-header'>PATIENT</div>", unsafe_allow_html=True)
-        nav_patient = st.radio(
-            "Patient Nav",
-            ["Patient Overview", "Patient Profile", "Lab Report", "Patient Report", "Scenarios"],
-            key="nav_patient",
-            label_visibility="collapsed",
-        )
+        sidebar_menu = [
+            ("MONITOR", [
+                ("Dashboard", "⊞  Dashboard"),
+                ("Live Waveforms", "∿  Live Waveforms"),
+            ]),
+            ("PATIENT", [
+                ("Patient Overview", "◎  Patient Overview"),
+                ("Patient Profile", "○  Patient Profile"),
+                ("Lab Report", "⚗  Lab Report"),
+                ("Patient Report", "▤  Patient Report"),
+                ("Scenarios", "⊞  Scenarios"),
+            ]),
+            ("ANALYSIS", [
+                ("EchoNext CNN", "⚙  EchoNext CNN"),
+                ("Risk Engine", "∡  Risk Engine"),
+                ("Fusion Layers", "⚏  Fusion Layers"),
+                ("Healthy Tip", "♡  Healthy Tip"),
+                ("Sim Logs", "☰  Sim Logs"),
+                ("History", "◷  History"),
+                ("Info", "ⓘ  Info"),
+            ]),
+            ("AROHAN RAG ASSISTANT", [
+                ("RAG Assistant", "⚡  RAG Assistant"),
+            ]),
+        ]
 
-        st.markdown("<div class='sidebar-category-header'>ANALYSIS</div>", unsafe_allow_html=True)
-        nav_analysis = st.radio(
-            "Analysis Nav",
-            ["EchoNext CNN", "Risk Engine", "Fusion Layers", "Healthy Tip", "Sim Logs", "History", "Info"],
-            key="nav_analysis",
-            label_visibility="collapsed",
-        )
+        for category, items in sidebar_menu:
+            st.markdown(f"<div class='sidebar-category-header'>{category}</div>", unsafe_allow_html=True)
+            for nav_id, nav_label in items:
+                is_active = (current_active == nav_id)
+                if st.button(
+                    nav_label,
+                    key=f"side_btn_{nav_id}",
+                    type="primary" if is_active else "secondary",
+                    use_container_width=True,
+                ):
+                    if nav_id == "Patient Overview":
+                        st.session_state["current_page"] = "overview"
+                        st.rerun()
+                    else:
+                        st.session_state["active_nav"] = nav_id
+                        st.session_state["current_page"] = "dashboard"
+                        st.rerun()
 
-        # Handle active navigation routing
-        active_tab = "Dashboard"
-        if st.session_state.get("nav_monitor") == "Live Waveforms":
-            active_tab = "Live Waveforms"
-        elif st.session_state.get("nav_patient") in ["Patient Overview", "Patient Profile", "Lab Report", "Patient Report", "Scenarios"]:
-            active_tab = st.session_state.get("nav_patient")
-        elif st.session_state.get("nav_analysis") in ["EchoNext CNN", "Risk Engine", "Fusion Layers", "Healthy Tip", "Sim Logs", "History", "Info"]:
-            active_tab = st.session_state.get("nav_analysis")
-
-        if active_tab == "Patient Overview":
-            st.session_state["current_page"] = "overview"
-            st.rerun()
+        active_tab = st.session_state.get("active_nav", "Dashboard")
 
         st.markdown("---")
         st.markdown(
             """
-            <div style='font-size:0.75rem; color:#64748b; padding-left:10px;'>
-                <a href='https://github.com/harinibas-03/PPG-Cardiovascular-AI' target='_blank' style='color:#94a3b8; text-decoration:none;'>
-                    🐙 Docs
+            <div style='font-size:0.75rem; color:#64748b; padding:4px 10px; display:flex; justify-content:space-between; align-items:center;'>
+                <a href='https://github.com/harinibas-03/PPG-Cardiovascular-AI' target='_blank' style='color:#94a3b8; text-decoration:none; display:flex; align-items:center; gap:6px;'>
+                    <svg height="15" width="15" viewBox="0 0 16 16" fill="#94a3b8"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
+                    <span>Docs</span>
                 </a>
-                <span style='float:right; margin-right:12px;'>v1.0.0</span>
+                <span style='color:#64748b;'>v1.0.0</span>
             </div>
             """,
             unsafe_allow_html=True,
@@ -710,42 +892,66 @@ else:
     # ==========================================
     # TOP STATUS & BREADCRUMB BAR
     # ==========================================
-    top_col1, top_col2, top_col3, top_col4 = st.columns([5, 3, 2, 1.5])
-    with top_col1:
+    top_title, top_scen, top_ov, top_risk, top_up, top_time, top_moon = st.columns([4.0, 2.4, 1.45, 1.05, 1.3, 1.15, 0.45])
+    with top_title:
         st.markdown(
             f"""
-            <div style='display:flex; align-items:center; gap:10px; margin-top:4px;'>
-                <span style='font-size:1.05rem; font-weight:700; color:#f8fafc;'>
+            <div style='display:flex; align-items:center; gap:8px; padding-top:6px; white-space:nowrap; overflow:hidden;'>
+                <span style='font-size:0.95rem; font-weight:700; color:#f8fafc;'>
                     Precision Cardiovascular Risk Intelligence Platform
                 </span>
                 <span style='color:#64748b;'>/</span>
-                <span style='color:#38bdf8; font-weight:600;'>{active_tab}</span>
+                <span style='color:#38bdf8; font-weight:600; font-size:0.95rem;'>{active_tab}</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
-    with top_col2:
+    with top_scen:
         scenario_options = [
-            "Healthy — Baseline",
-            "Hypertension — Stage 1",
-            "Hypertension — Stage 2 Risk",
+            "Active Recording (Live Model)",
+            "Healthy — Baseline (Simulated)",
+            "Hypertension — Stage 1 (Simulated)",
+            "Hypertension — Stage 2 Risk (Simulated)",
         ]
         if is_custom_recording:
             scenario_options.insert(0, "Active Patient Upload")
 
+        default_idx = 0
+        if "active_scenario" in st.session_state:
+            curr = st.session_state["active_scenario"]
+            if curr in scenario_options:
+                default_idx = scenario_options.index(curr)
+            elif "Healthy" in curr:
+                default_idx = scenario_options.index("Healthy — Baseline (Simulated)") if "Healthy — Baseline (Simulated)" in scenario_options else 0
+
         selected_scenario = st.selectbox(
             "Scenario Selector",
             scenario_options,
-            index=0,
+            index=default_idx,
             label_visibility="collapsed",
-            help="Select clinical simulation baseline or uploaded patient data.",
+            help="Select live model inference or clinical simulation calibration.",
         )
         st.session_state["active_scenario"] = selected_scenario
 
-    with top_col3:
-        if st.button("👁 Patient Overview", use_container_width=True):
+    with top_ov:
+        if st.button("◎ Patient Overview", key="top_btn_overview", use_container_width=True):
             st.session_state["current_page"] = "overview"
             st.rerun()
+
+    with top_up:
+        if st.button("↥ Upload Report", key="top_btn_upload", use_container_width=True):
+            st.session_state["current_page"] = "overview"
+            st.rerun()
+
+    with top_time:
+        now_str = datetime.now().strftime("%a, %b %d · %H:%M")
+        st.markdown(
+            f"<div style='color:#94a3b8; font-size:0.80rem; padding-top:8px; text-align:right; white-space:nowrap;'>{now_str}</div>",
+            unsafe_allow_html=True,
+        )
+
+    with top_moon:
+        st.button("☾", key="top_btn_moon", use_container_width=True, help="Dark Mode Active")
 
     # Determine Scenario Metrics & Actual Model Output Integration
     p_cvd_actual = float(clin_pred_info.get("probability_cvd", 0.3811))
@@ -754,9 +960,11 @@ else:
     hr_actual = int(round(float(feats.get("hr_bpm", 68.0))))
     rmssd_actual = int(round(float(feats.get("rmssd_ms", 70.0))))
 
-    if selected_scenario == "Healthy — Baseline":
+    is_live_model = (selected_scenario in ["Active Recording (Live Model)", "Active Patient Upload"])
+
+    if "Healthy" in selected_scenario and not is_live_model:
         bp_val = "117/78"
-        bp_status = "Normal / Healthy BP (Healthy)"
+        bp_status = "Normal / Healthy BP (Simulated)"
         bp_pill = "<span class='status-pill-green'>HEALTHY</span>"
         hr_val = 68
         hr_tag = "Normal Sinus Rhythm (NSR)"
@@ -771,9 +979,9 @@ else:
         shd_index = "6%"
         clf_class = "NORM"
         trend_vals = [19, 20, 20, 19, 19, 19, 19]
-    elif selected_scenario == "Hypertension — Stage 1":
+    elif "Stage 1" in selected_scenario and not is_live_model:
         bp_val = "134/86"
-        bp_status = "Stage 1 Hypertension"
+        bp_status = "Stage 1 Hypertension (Simulated)"
         bp_pill = "<span class='status-pill-yellow'>STAGE 1 RISK</span>"
         hr_val = 74
         hr_tag = "Elevated Sympathetic Tone"
@@ -788,9 +996,9 @@ else:
         shd_index = "48%"
         clf_class = "CVD"
         trend_vals = [40, 41, 44, 43, 42, 43, 42]
-    elif selected_scenario == "Hypertension — Stage 2 Risk":
+    elif "Stage 2" in selected_scenario and not is_live_model:
         bp_val = "144/93"
-        bp_status = "Stage 2 Hypertension (High Risk)"
+        bp_status = "Stage 2 Hypertension (Simulated)"
         bp_pill = "<span class='status-pill-red'>STAGE 2 RISK</span>"
         hr_val = 82
         hr_tag = "Resting Tachycardia"
@@ -806,14 +1014,14 @@ else:
         clf_class = "CVD"
         trend_vals = [64, 66, 68, 67, 69, 68, 68]
     else:
-        # Active Patient Recording (Real Inference from Clinical Model & Extracted Features)
+        # Active Model Inference: "Active Recording (Live Model)" or "Active Patient Upload"
         hr_val = hr_actual
         rmssd_val = rmssd_actual
         risk_score = actual_risk_score
         
         if risk_score >= 60:
             bp_val = "142/90"
-            bp_status = "Stage 2 Risk Pattern"
+            bp_status = "Stage 2 Risk Pattern (Est.)"
             bp_pill = "<span class='status-pill-red'>HIGH RISK</span>"
             risk_tier_name = "High Risk"
             risk_tier_desc = "elevated"
@@ -821,7 +1029,7 @@ else:
             shd_index = f"{risk_score}%"
         elif risk_score >= 40:
             bp_val = "132/84"
-            bp_status = "Prehypertension Pattern"
+            bp_status = "Prehypertension Pattern (Est.)"
             bp_pill = "<span class='status-pill-yellow'>MODERATE</span>"
             risk_tier_name = "Moderate Risk"
             risk_tier_desc = "intermediate"
@@ -829,7 +1037,7 @@ else:
             shd_index = f"{risk_score}%"
         else:
             bp_val = "118/76"
-            bp_status = "Normal / Healthy Profile"
+            bp_status = "Normal / Healthy Profile (Est.)"
             bp_pill = "<span class='status-pill-green'>HEALTHY</span>"
             risk_tier_name = "Low Risk"
             risk_tier_desc = "low-risk"
@@ -838,20 +1046,27 @@ else:
             
         hr_tag = "Normal Sinus Rhythm (NSR)" if hr_val < 85 else "Tachycardia"
         fai_val = "-78.5 HU"
-        fai_status = "Normal Vascular Texture"
+        fai_status = "Normal Vascular Texture (Simulated CT)"
         cac_val = "12 AU"
-        cac_status = "Minimal Burden"
+        cac_status = "Minimal Burden (Simulated CT)"
         trend_vals = [max(10, risk_score - 2), risk_score, risk_score, max(10, risk_score - 1), risk_score, risk_score, risk_score]
 
-    with top_col4:
-        # Dynamic Risk Badge
+    with top_risk:
+        # Dynamic Risk Pill matching top bar reference screenshot
         if risk_score >= 60:
-            badge_html = "<span class='status-pill-red' style='font-size:0.85rem; padding:4px 10px;'>● High Risk</span>"
+            pill_bg, pill_border, pill_color = "#2e0d0d", "#7f1d1d", "#f87171"
         elif risk_score >= 40:
-            badge_html = "<span class='status-pill-yellow' style='font-size:0.85rem; padding:4px 10px;'>● Moderate Risk</span>"
+            pill_bg, pill_border, pill_color = "#2b1f09", "#78350f", "#fbbf24"
         else:
-            badge_html = "<span class='status-pill-green' style='font-size:0.85rem; padding:4px 10px;'>● Low Risk</span>"
-        st.markdown(f"<div style='text-align:right; margin-top:6px;'>{badge_html}</div>", unsafe_allow_html=True)
+            pill_bg, pill_border, pill_color = "#09231b", "#065f46", "#34d399"
+        st.markdown(
+            f"""
+            <div style='background-color:{pill_bg}; border:1px solid {pill_border}; border-radius:20px; padding:5px 10px; text-align:center; white-space:nowrap; margin-top:2px;'>
+                <span style='color:{pill_color}; font-weight:700; font-size:0.78rem;'>● {risk_tier_name}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     # ==============================================================================
     # TAB: DASHBOARD VIEW
@@ -866,12 +1081,17 @@ else:
                 st.markdown(
                     f"""
                     <div class='dash-card'>
-                        <div class='dash-card-title'>RISK SUMMARY</div>
+                        <div class='dash-card-title'>
+                            <span>CARDIOVASCULAR RISK</span>
+                            <span style='font-size:0.65rem; color:{"#38bdf8" if is_live_model else "#94a3b8"}; font-weight:700;'>
+                                {"● LIVE CLINICAL AI" if is_live_model else "● DEMO SCENARIO"}
+                            </span>
+                        </div>
                         <div class='dash-metric-big' style='color:{"#34d399" if risk_score < 40 else ("#fbbf24" if risk_score < 60 else "#f87171")}; font-size:1.75rem;'>
                             {risk_tier_name}
                         </div>
                         <div style='font-size:0.8rem; color:#94a3b8; line-height:1.4;'>
-                            Current cardiovascular risk indicators are generally within the {risk_tier_desc} range.
+                            {"Active clinical model: P(CVD) = " + f"{p_cvd_actual*100:.1f}% via clinical_cvd_model.joblib (Multimodal Fusion)" if is_live_model else f"Current cardiovascular risk indicators are generally within the {risk_tier_desc} range (Calibrated Scenario)."}
                         </div>
                     </div>
                     """,
@@ -881,12 +1101,15 @@ else:
                 st.markdown(
                     f"""
                     <div class='dash-card'>
-                        <div class='dash-card-title'>HEART RATE (HR)</div>
+                        <div class='dash-card-title'>
+                            <span>HEART RATE (HR)</span>
+                            <span class='status-pill-green' style='font-size:0.62rem; font-weight:700;'>PPG SENSOR</span>
+                        </div>
                         <div class='dash-metric-big'>
                             {hr_val}<span class='dash-metric-unit'>BPM</span>
                         </div>
                         <div class='dash-metric-tag' style='color:#38bdf8;'>{hr_tag}</div>
-                        <div class='dash-ref-text'>Normal: 60–100 bpm &middot; Asian Heart Institute</div>
+                        <div class='dash-ref-text'>Computed from optical PPG peak intervals at {active_fs:.1f} Hz</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -895,12 +1118,15 @@ else:
                 st.markdown(
                     f"""
                     <div class='dash-card'>
-                        <div class='dash-card-title'>BLOOD PRESSURE (BP)</div>
+                        <div class='dash-card-title'>
+                            <span>BLOOD PRESSURE</span>
+                            <span class='status-pill-yellow' style='font-size:0.62rem; font-weight:700;'>ESTIMATED</span>
+                        </div>
                         <div class='dash-metric-big' style='font-size:1.85rem;'>
                             {bp_val}<span class='dash-metric-unit'>mmHg</span>
                         </div>
-                        <div class='dash-metric-tag' style='color:{"#34d399" if "Healthy" in bp_status or "Normal" in bp_status else "#f87171"};'>{bp_status}</div>
-                        <div class='dash-ref-text'>Normal: &lt;120 mmHg &middot; CAD: 138.4 &plusmn; 13 mmHg</div>
+                        <div class='dash-metric-tag' style='color:{"#34d399" if "Healthy" in bp_status or "Normal" in bp_status or "Normotensive" in bp_status else "#f87171"};'>{bp_status}</div>
+                        <div class='dash-ref-text'>Vascular tone estimate &middot; Not measured via cuff sphygmomanometer</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -909,14 +1135,17 @@ else:
                 st.markdown(
                     f"""
                     <div class='dash-card'>
-                        <div class='dash-card-title'>HEART RATE VARIABILITY</div>
+                        <div class='dash-card-title'>
+                            <span>HEART RATE VARIABILITY</span>
+                            <span class='status-pill-green' style='font-size:0.62rem; font-weight:700;'>PPG SENSOR</span>
+                        </div>
                         <div class='dash-metric-big'>
                             {rmssd_val}<span class='dash-metric-unit'>ms</span>
                         </div>
                         <div class='dash-metric-tag' style='color:{"#34d399" if rmssd_val >= 40 else "#fbbf24"};'>
-                            {"Healthy" if rmssd_val >= 40 else "Depressed"}
+                            {"Healthy (NSR)" if rmssd_val >= 40 else "Depressed (<40 ms)"}
                         </div>
-                        <div class='dash-ref-text'>Normal: 47 &plusmn; 15 ms &middot; Task Force ESC 1996</div>
+                        <div class='dash-ref-text'>RMSSD calculated from detected beat-to-beat intervals (PPI)</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -932,13 +1161,13 @@ else:
                     <div class='dash-card'>
                         <div class='dash-card-title'>
                             <span>FAT ATTENUATION INDEX (FAI)</span>
-                            <span class='status-pill-green'>Normal</span>
+                            <span class='status-pill-yellow' style='font-size:0.62rem; font-weight:700;'>SIMULATED / EXTERNAL CT</span>
                         </div>
                         <div class='dash-metric-big'>{fai_val}</div>
                         <div style='color:#34d399; font-size:0.85rem; font-weight:600;'>{fai_status}</div>
                         <div style='display:flex; justify-content:space-between; margin-top:8px; font-size:0.75rem; color:#64748b;'>
                             <span>Threshold cutoff: &minus;70.1 HU</span>
-                            <span>Provenance: CT-derived &middot; not sensor estimated</span>
+                            <span>CT-derived biomarker &middot; Requires Coronary CTA (Not PPG-derived)</span>
                         </div>
                     </div>
                     """,
@@ -950,13 +1179,13 @@ else:
                     <div class='dash-card'>
                         <div class='dash-card-title'>
                             <span>CORONARY ARTERY CALCIUM (CAC)</span>
-                            <span class='status-pill-green'>None</span>
+                            <span class='status-pill-yellow' style='font-size:0.62rem; font-weight:700;'>SIMULATED / EXTERNAL CT</span>
                         </div>
                         <div class='dash-metric-big'>{cac_val}</div>
                         <div style='color:#34d399; font-size:0.85rem; font-weight:600;'>{cac_status}</div>
                         <div style='display:flex; justify-content:space-between; margin-top:8px; font-size:0.75rem; color:#64748b;'>
                             <span>High-risk threshold: &gt; 400 AU</span>
-                            <span>Provenance: CT-derived &middot; not sensor estimated</span>
+                            <span>Agatston score &middot; Requires Non-Contrast Cardiac CT (Not PPG-derived)</span>
                         </div>
                     </div>
                     """,
@@ -1014,7 +1243,10 @@ else:
                 st.markdown(
                     f"""
                     <div class='dash-card'>
-                        <div class='dash-card-title'>CARDIAC READOUTS</div>
+                        <div class='dash-card-title'>
+                            <span>CARDIAC READOUTS</span>
+                            <span style='font-size:0.68rem; color:#94a3b8; font-weight:normal;'>Ref. Sensor Readouts</span>
+                        </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>BLOOD PRESSURE (BP)</span>
                             <div><b>{bp_val} mmHg</b> &nbsp; {bp_pill}</div>
@@ -1049,7 +1281,7 @@ else:
                     <div class='dash-card'>
                         <div class='dash-card-title'>
                             <span>LAB SUMMARY</span>
-                            <span style='color:#38bdf8; cursor:pointer;'>View Details &rarr;</span>
+                            <span style='font-size:0.68rem; color:#94a3b8; font-weight:normal;'>External Lab Assays</span>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>TOTAL CHOLESTEROL</span>
@@ -1110,12 +1342,12 @@ else:
             gauge_color = "#10b981" if risk_score < 40 else ("#f59e0b" if risk_score < 60 else "#ef4444")
             conf_val = round(abs(p_cvd_actual - p_healthy_actual) * 100, 1) if selected_scenario == "Active Patient Upload" else 100
 
-            st.markdown(
+            render_html(
                 f"""
                 <div class='dash-card'>
                     <div class='dash-card-title'>CARDIOVASCULAR RISK SCORE</div>
-                    <div style='display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 0 8px 0;'>
-                        <svg width="170" height="170" viewBox="0 0 170 170">
+                    <div style='display:flex; flex-direction:column; align-items:center; justify-content:center; padding:10px 0 8px 0;'>
+                        <svg width="164" height="164" viewBox="0 0 170 170">
                             <circle cx="85" cy="85" r="66" stroke="#1c2433" stroke-width="12" fill="none" />
                             <circle cx="85" cy="85" r="66" stroke="{gauge_color}" stroke-width="12" fill="none"
                                     stroke-dasharray="415" stroke-dashoffset="{415 - (415 * risk_score / 100)}"
@@ -1125,103 +1357,76 @@ else:
                         </svg>
                         <div style='font-size:0.75rem; color:#64748b; margin-top:2px;'>Confidence: {conf_val}%</div>
                     </div>
-
-                    <!-- What This Means -->
                     <div style='background:#0d121c; border:1px solid #1e2533; border-radius:8px; padding:12px; margin-top:8px;'>
-                        <div style='font-size:0.72rem; font-weight:700; color:#94a3b8; text-transform:uppercase; margin-bottom:4px;'>WHAT THIS MEANS</div>
-                        <div style='font-size:0.74rem; color:#cbd5e1; line-height:1.4; margin-bottom:8px;'>
+                        <div style='font-size:0.72rem; font-weight:700; color:#94a3b8; text-transform:uppercase; margin-bottom:6px; letter-spacing:0.04em;'>WHAT THIS MEANS</div>
+                        <div style='font-size:0.74rem; color:#cbd5e1; line-height:1.45; margin-bottom:10px;'>
                             Based on current inputs, the calculated score falls within the {risk_tier_name} category. Current cardiovascular risk indicators are generally within normal limits.
                         </div>
-                        <div style='display:grid; grid-template-columns:1fr 1fr; font-size:0.70rem; color:#64748b; line-height:1.5;'>
-                            <div>0–20 &nbsp;<span style='color:#10b981;'>Very Low</span></div>
-                            <div>21–40 &nbsp;<span style='color:#34d399;'>Low</span></div>
-                            <div>41–60 &nbsp;<span style='color:#fbbf24;'>Moderate</span></div>
-                            <div>61–80 &nbsp;<span style='color:#f97316;'>High</span></div>
-                            <div style='grid-column:span 2;'>81–100 &nbsp;<span style='color:#ef4444;'>Critical</span></div>
-                        </div>
+                        <div style='display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; padding:2px 0;'><span>0–20</span><span style='color:#10b981;'>Very Low</span></div>
+                        <div style='display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; padding:2px 0;'><span>21–40</span><span style='color:#34d399;'>Low</span></div>
+                        <div style='display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; padding:2px 0;'><span>41–60</span><span style='color:#fbbf24;'>Moderate</span></div>
+                        <div style='display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; padding:2px 0;'><span>61–80</span><span style='color:#f97316;'>High</span></div>
+                        <div style='display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; padding:2px 0;'><span>81–100</span><span style='color:#ef4444;'>Critical</span></div>
                     </div>
-
-                    <!-- Disease-Specific Risk -->
-                    <div style='margin-top:14px;'>
+                    <div style='margin-top:16px; border-top:1px solid #1e2533; padding-top:12px;'>
                         <div class='dash-card-title'>DISEASE-SPECIFIC RISK</div>
-                        <div style='margin-bottom:8px;'>
-                            <div style='display:flex; justify-content:space-between; font-size:0.74rem; margin-bottom:3px;'>
-                                <span style='color:#cbd5e1;'>Atherosclerosis</span>
-                                <span style='color:#38bdf8; font-weight:700;'>30 Watch</span>
-                            </div>
-                            <div style='background:#1c2433; border-radius:4px; height:5px;'>
-                                <div style='background:#38bdf8; width:30%; height:100%; border-radius:4px;'></div>
-                            </div>
+                        <div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px; font-size:0.75rem;'>
+                            <span style='color:#cbd5e1; width:105px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Atherosclerosis</span>
+                            <div style='flex:1; background:#1c2433; border-radius:4px; height:5px;'><div style='background:#38bdf8; width:30%; height:100%; border-radius:4px;'></div></div>
+                            <span style='color:#38bdf8; font-weight:700; width:64px; text-align:right;'>30 Watch</span>
                         </div>
-                        <div style='margin-bottom:8px;'>
-                            <div style='display:flex; justify-content:space-between; font-size:0.74rem; margin-bottom:3px;'>
-                                <span style='color:#cbd5e1;'>Myocardial Ischemia</span>
-                                <span style='color:#10b981; font-weight:700;'>0 Healthy</span>
-                            </div>
-                            <div style='background:#1c2433; border-radius:4px; height:5px;'>
-                                <div style='background:#10b981; width:2%; height:100%; border-radius:4px;'></div>
-                            </div>
+                        <div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px; font-size:0.75rem;'>
+                            <span style='color:#cbd5e1; width:105px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Myocardial Ischemia</span>
+                            <div style='flex:1; background:#1c2433; border-radius:4px; height:5px;'><div style='background:#10b981; width:2%; height:100%; border-radius:4px;'></div></div>
+                            <span style='color:#10b981; font-weight:700; width:64px; text-align:right;'>0 Healthy</span>
                         </div>
-                        <div style='margin-bottom:8px;'>
-                            <div style='display:flex; justify-content:space-between; font-size:0.74rem; margin-bottom:3px;'>
-                                <span style='color:#cbd5e1;'>Arrhythmia</span>
-                                <span style='color:#10b981; font-weight:700;'>0 Healthy</span>
-                            </div>
-                            <div style='background:#1c2433; border-radius:4px; height:5px;'>
-                                <div style='background:#10b981; width:2%; height:100%; border-radius:4px;'></div>
-                            </div>
+                        <div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px; font-size:0.75rem;'>
+                            <span style='color:#cbd5e1; width:105px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Arrhythmia</span>
+                            <div style='flex:1; background:#1c2433; border-radius:4px; height:5px;'><div style='background:#10b981; width:2%; height:100%; border-radius:4px;'></div></div>
+                            <span style='color:#10b981; font-weight:700; width:64px; text-align:right;'>0 Healthy</span>
                         </div>
-                        <div style='margin-bottom:8px;'>
-                            <div style='display:flex; justify-content:space-between; font-size:0.74rem; margin-bottom:3px;'>
-                                <span style='color:#cbd5e1;'>Hypertensive Risk</span>
-                                <span style='color:{"#10b981" if "Healthy" in bp_status or "Normal" in bp_status else "#ef4444"}; font-weight:700;'>
-                                    {"5 Healthy" if "Healthy" in bp_status or "Normal" in bp_status else "45 Elevated"}
-                                </span>
-                            </div>
-                            <div style='background:#1c2433; border-radius:4px; height:5px;'>
-                                <div style='background:{"#10b981" if "Healthy" in bp_status or "Normal" in bp_status else "#ef4444"}; width:{"8%" if "Healthy" in bp_status or "Normal" in bp_status else "55%"}; height:100%; border-radius:4px;'></div>
-                            </div>
+                        <div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px; font-size:0.75rem;'>
+                            <span style='color:#cbd5e1; width:105px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Hypertensive Risk</span>
+                            <div style='flex:1; background:#1c2433; border-radius:4px; height:5px;'><div style='background:{"#10b981" if "Healthy" in bp_status or "Normal" in bp_status else "#ef4444"}; width:{"8%" if "Healthy" in bp_status or "Normal" in bp_status else "55%"}; height:100%; border-radius:4px;'></div></div>
+                            <span style='color:{"#10b981" if "Healthy" in bp_status or "Normal" in bp_status else "#ef4444"}; font-weight:700; width:64px; text-align:right;'>{"5 Healthy" if "Healthy" in bp_status or "Normal" in bp_status else "45 Elev."}</span>
                         </div>
-                        <div style='margin-bottom:4px;'>
-                            <div style='display:flex; justify-content:space-between; font-size:0.74rem; margin-bottom:3px;'>
-                                <span style='color:#cbd5e1;'>Heart Failure</span>
-                                <span style='color:#10b981; font-weight:700;'>4 Healthy</span>
-                            </div>
-                            <div style='background:#1c2433; border-radius:4px; height:5px;'>
-                                <div style='background:#10b981; width:4%; height:100%; border-radius:4px;'></div>
-                            </div>
+                        <div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:0.75rem;'>
+                            <span style='color:#cbd5e1; width:105px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Heart Failure</span>
+                            <div style='flex:1; background:#1c2433; border-radius:4px; height:5px;'><div style='background:#10b981; width:4%; height:100%; border-radius:4px;'></div></div>
+                            <span style='color:#10b981; font-weight:700; width:64px; text-align:right;'>4 Healthy</span>
+                        </div>
+                        <div style='font-size:0.68rem; color:#64748b; line-height:1.4; margin-top:6px;'>
+                            Sub-scores are weighted composites from existing sensor parameters. FAI and CAC, when entered, contribute to Atherosclerosis risk only. Not individually clinically validated — research simulator.
                         </div>
                     </div>
-
-                    <!-- Contributions -->
-                    <div style='margin-top:14px; border-top:1px solid #1e2533; padding-top:10px;'>
+                    <div style='margin-top:16px; border-top:1px solid #1e2533; padding-top:12px;'>
                         <div class='dash-card-title'>CONTRIBUTIONS</div>
-                        <div style='display:flex; align-items:center; gap:16px;'>
-                            <svg width="86" height="86" viewBox="0 0 86 86">
-                                <circle cx="43" cy="43" r="32" stroke="#10b981" stroke-width="12" fill="none" stroke-dasharray="45 155" />
-                                <circle cx="43" cy="43" r="32" stroke="#38bdf8" stroke-width="12" fill="none" stroke-dasharray="35 165" stroke-dashoffset="-45" />
-                                <circle cx="43" cy="43" r="32" stroke="#ef4444" stroke-width="12" fill="none" stroke-dasharray="25 175" stroke-dashoffset="-80" />
-                                <circle cx="43" cy="43" r="32" stroke="#f59e0b" stroke-width="12" fill="none" stroke-dasharray="30 170" stroke-dashoffset="-105" />
-                                <circle cx="43" cy="43" r="32" stroke="#8b5cf6" stroke-width="12" fill="none" stroke-dasharray="20 180" stroke-dashoffset="-135" />
-                                <text x="43" y="41" text-anchor="middle" font-size="9" font-weight="700" fill="#94a3b8">RISK</text>
-                                <text x="43" y="52" text-anchor="middle" font-size="12" font-weight="800" fill="#ffffff">{risk_score}</text>
+                        <div style='background:#0d121c; border:1px solid #1e2533; border-radius:10px; padding:16px; display:flex; justify-content:center; align-items:center; margin-bottom:12px;'>
+                            <svg width="110" height="110" viewBox="0 0 110 110">
+                                <circle cx="55" cy="55" r="40" stroke="#10b981" stroke-width="14" fill="none" stroke-dasharray="55 196" />
+                                <circle cx="55" cy="55" r="40" stroke="#38bdf8" stroke-width="14" fill="none" stroke-dasharray="45 206" stroke-dashoffset="-58" />
+                                <circle cx="55" cy="55" r="40" stroke="#ef4444" stroke-width="14" fill="none" stroke-dasharray="32 219" stroke-dashoffset="-106" />
+                                <circle cx="55" cy="55" r="40" stroke="#f59e0b" stroke-width="14" fill="none" stroke-dasharray="38 213" stroke-dashoffset="-141" />
+                                <circle cx="55" cy="55" r="40" stroke="#8b5cf6" stroke-width="14" fill="none" stroke-dasharray="28 223" stroke-dashoffset="-182" />
+                                <circle cx="55" cy="55" r="40" stroke="#f97316" stroke-width="14" fill="none" stroke-dasharray="35 216" stroke-dashoffset="-213" />
+                                <text x="55" y="51" text-anchor="middle" font-size="10" font-weight="700" fill="#94a3b8">RISK</text>
+                                <text x="55" y="67" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">{risk_score}</text>
                             </svg>
-                            <div style='font-size:0.70rem; color:#94a3b8; line-height:1.6;'>
-                                <div><span style='color:#ef4444;'>●</span> Blood Pressure (BP): <b style='color:#fff;'>{"2 pts" if "Healthy" in bp_status or "Normal" in bp_status else "14 pts"}</b></div>
-                                <div><span style='color:#f59e0b;'>●</span> Heart Rate Var (HRV): <b style='color:#fff;'>2 pts</b></div>
-                                <div><span style='color:#10b981;'>●</span> Physiological Stress: <b style='color:#fff;'>2 pts</b></div>
-                                <div><span style='color:#8b5cf6;'>●</span> Corrected QT (QTc): <b style='color:#fff;'>1 pt</b></div>
-                                <div><span style='color:#38bdf8;'>●</span> Metabolic-Vascular: <b style='color:#fff;'>7 pts</b></div>
-                            </div>
+                        </div>
+                        <div style='font-size:0.74rem; color:#cbd5e1; line-height:1.7;'>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#ef4444;'>●</span> &nbsp;Blood Pressure (BP)</span><b style='color:#fff;'>{"2 pts" if "Healthy" in bp_status or "Normal" in bp_status else "14 pts"}</b></div>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#f59e0b;'>●</span> &nbsp;Heart Rate Variability (HRV)</span><b style='color:#fff;'>2 pts</b></div>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#10b981;'>●</span> &nbsp;Physiological Stress</span><b style='color:#fff;'>2 pts</b></div>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#8b5cf6;'>●</span> &nbsp;Corrected QT Interval (QTc)</span><b style='color:#fff;'>1 pts</b></div>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#38bdf8;'>●</span> &nbsp;Σ Metabolic-Vascular (ApoB)</span><b style='color:#fff;'>7 pts</b></div>
+                            <div style='display:flex; justify-content:space-between; padding:2px 0;'><span><span style='color:#f97316;'>●</span> &nbsp;Smoking</span><b style='color:#fff;'>2 pts</b></div>
                         </div>
                     </div>
-
                     <div style='font-size:0.67rem; color:#64748b; line-height:1.4; margin-top:12px; border-top:1px solid #1c2433; padding-top:8px;'>
-                        * Weighted composite from existing sensor parameters. FAI and CAC contribute to Atherosclerosis index. Not individually clinically validated — research screening platform.
+                        * Optical PPG derives Heart Rate and HRV (RMSSD). Blood Pressure is pattern-estimated from vascular tone. FAI and CAC are external CT parameters; serum lipids and ECG readouts are external / reference inputs. Not individually clinically validated — research screening platform.
                     </div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
 
     # ==============================================================================
@@ -1233,13 +1438,27 @@ else:
 
         # Quick In-Tab File Uploader
         with st.expander("📤 Upload Custom PPG File (CSV / JSON) for Live Analysis"):
-            sub_up = st.file_uploader("Upload PPG Recording", type=["csv", "json"], key="live_wave_uploader")
+            c_up_f, c_up_s = st.columns([3, 1])
+            with c_up_f:
+                sub_up = st.file_uploader("Upload PPG Recording", type=["csv", "json"], key="live_wave_uploader")
+            with c_up_s:
+                sub_fs_override = st.number_input(
+                    "Override fs (Hz) [0=Auto]",
+                    min_value=0.0,
+                    max_value=1000.0,
+                    value=0.0,
+                    step=1.0,
+                    key="live_wave_fs_override",
+                    help="Set to 0 to auto-detect from header/timestamps, or enter known sampling frequency (e.g. 10.0, 26.042, 30.0, 50.0, 100.0)."
+                )
             if sub_up is not None:
                 try:
-                    parsed_sub = parse_and_validate_upload(sub_up.read(), sub_up.name)
+                    manual_sub_fs = sub_fs_override if sub_fs_override > 0 else 30.0
+                    parsed_sub = parse_and_validate_upload(sub_up.read(), sub_up.name, manual_fs=manual_sub_fs)
                     st.session_state["uploaded_patient_data"] = parsed_sub
                     st.session_state["active_scenario"] = "Active Patient Upload"
-                    st.success(f"✅ Loaded '{sub_up.name}' ({parsed_sub['n_samples']} samples @ {parsed_sub['sampling_rate']:.1f} Hz).")
+                    fs_mode_sub = "Auto-detected" if parsed_sub.get("fs_auto_detected", False) else "Manual / Default"
+                    st.success(f"✅ Loaded '{sub_up.name}' ({parsed_sub['n_samples']} samples @ {parsed_sub['sampling_rate']:.1f} Hz, {fs_mode_sub}).")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Error parsing upload: {e}")
@@ -1395,6 +1614,30 @@ else:
     # ==============================================================================
     elif active_tab == "Patient Profile":
         st.subheader("👤 Comprehensive Patient Demographic & Clinical Profile")
+        
+        up_demo = (
+            st.session_state.get("uploaded_patient_data", {}).get("demographics", {})
+            if isinstance(st.session_state.get("uploaded_patient_data"), dict) else {}
+        )
+        has_custom_demo = len(up_demo) > 0
+
+        age_text = f"{int(up_demo['age'])} years" if "age" in up_demo else "54 years (Demo Reference)"
+        sex_text = str(up_demo["sex"]) if "sex" in up_demo else "Male (Demo Reference)"
+        height_text = f"{int(up_demo['height'])} cm" if "height" in up_demo else "172 cm (Demo Reference)"
+        weight_text = f"{int(up_demo['weight'])} kg" if "weight" in up_demo else "74 kg (Demo Reference)"
+        
+        if "height" in up_demo and "weight" in up_demo and up_demo["height"] > 0:
+            calc_bmi = up_demo["weight"] / ((up_demo["height"] / 100.0) ** 2)
+            bmi_text = f"{calc_bmi:.1f} kg/m&sup2; (Calculated)"
+        elif "bmi" in up_demo:
+            bmi_text = f"{up_demo['bmi']:.1f} kg/m&sup2;"
+        else:
+            bmi_text = "25.0 kg/m&sup2; (Demo Reference)"
+
+        source_text = "Active Upload (Custom Patient Demographics)" if has_custom_demo else (
+            "Active Upload (Waveform only — Demo Demographics)" if is_custom_recording else "Baseline Reference Cohort"
+        )
+
         p_c1, p_c2 = st.columns(2)
         with p_c1:
             st.markdown(
@@ -1402,11 +1645,11 @@ else:
                 <div class='dash-card'>
                     <div class='dash-card-title'>DEMOGRAPHICS & IDENTIFICATION</div>
                     <p><b>Patient Identifier:</b> <code>{active_fid}</code></p>
-                    <p><b>Age:</b> 54 years &nbsp;|&nbsp; <b>Sex:</b> Male</p>
-                    <p><b>Height:</b> 172 cm &nbsp;|&nbsp; <b>Weight:</b> 74 kg</p>
-                    <p><b>Body Mass Index (BMI):</b> 25.0 kg/m&sup2; (Normal Range)</p>
+                    <p><b>Age:</b> {age_text} &nbsp;|&nbsp; <b>Sex:</b> {sex_text}</p>
+                    <p><b>Height:</b> {height_text} &nbsp;|&nbsp; <b>Weight:</b> {weight_text}</p>
+                    <p><b>Body Mass Index (BMI):</b> {bmi_text}</p>
                     <p><b>Recording Device:</b> Smartphone Optical PPG (Spandan)</p>
-                    <p><b>Data Ingestion Source:</b> {"Active Upload" if is_custom_recording else "Baseline Reference Cohort"}</p>
+                    <p><b>Data Ingestion Source:</b> {source_text}</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1488,9 +1731,10 @@ else:
         st.markdown("Compare baseline healthy physiological states against mild hypertension and advanced vascular risk profiles.")
 
         sc_df = pd.DataFrame([
-            {"Scenario": "Healthy — Baseline", "Systolic BP": "117 mmHg", "Diastolic BP": "78 mmHg", "Resting HR": "68 BPM", "RMSSD": "70 ms", "Risk Score": "19", "Category": "Low Risk"},
-            {"Scenario": "Hypertension — Stage 1", "Systolic BP": "134 mmHg", "Diastolic BP": "86 mmHg", "Resting HR": "74 BPM", "RMSSD": "36 ms", "Risk Score": "42", "Category": "Moderate Risk"},
-            {"Scenario": "Hypertension — Stage 2 Risk", "Systolic BP": "144 mmHg", "Diastolic BP": "93 mmHg", "Resting HR": "82 BPM", "RMSSD": "22 ms", "Risk Score": "68", "Category": "High Risk"},
+            {"Type": "Live Inference", "Scenario": "Active Recording (Live Model)", "Systolic BP": f"{bp_val} mmHg (est)", "Diastolic BP": "Vascular Tone Est.", "Resting HR": f"{hr_actual} BPM", "RMSSD": f"{rmssd_actual} ms", "Risk Score": f"{actual_risk_score}", "Category": f"{risk_tier_name} (Live)"},
+            {"Type": "Calibration Benchmark", "Scenario": "Healthy — Baseline (Simulated)", "Systolic BP": "117 mmHg", "Diastolic BP": "78 mmHg", "Resting HR": "68 BPM", "RMSSD": "70 ms", "Risk Score": "19", "Category": "Low Risk"},
+            {"Type": "Calibration Benchmark", "Scenario": "Hypertension — Stage 1 (Simulated)", "Systolic BP": "134 mmHg", "Diastolic BP": "86 mmHg", "Resting HR": "74 BPM", "RMSSD": "36 ms", "Risk Score": "42", "Category": "Moderate Risk"},
+            {"Type": "Calibration Benchmark", "Scenario": "Hypertension — Stage 2 (Simulated)", "Systolic BP": "144 mmHg", "Diastolic BP": "93 mmHg", "Resting HR": "82 BPM", "RMSSD": "22 ms", "Risk Score": "68", "Category": "High Risk"},
         ])
         st.dataframe(sc_df, use_container_width=True, hide_index=True)
 
@@ -1516,11 +1760,12 @@ else:
                 f"""
                 <div class='dash-card'>
                     <div class='dash-card-title'>WAVEFORM ENCODER PARAMETERS</div>
-                    <div>• Architecture: <b>Multi-Scale 1D CNN (ResNet-style)</b></div>
+                    <div>• Architecture: <b>Multi-Scale Physiological 1D CNN Feature Extractor</b></div>
                     <div>• Standardized Window: <b>512 samples (resampled, detrended)</b></div>
                     <div>• Filter Banks: <b>Scale 1 (k=7), Scale 2 (k=15), Scale 3 (k=31)</b></div>
                     <div>• Temporal Pooling: <b>Global Average + Global Max</b></div>
                     <div>• Latent Embedding: <b>32-dimensional L2-normalized vector</b></div>
+                    <div>• Supervised Classifier: <b>Random Forest Multimodal Fusion</b></div>
                     <div style='margin-top:10px; color:#38bdf8;'><b>Active Signal:</b> <code>{active_fid}</code></div>
                 </div>
                 """,
@@ -1770,7 +2015,9 @@ else:
         )
         
         # Build vector preview
-        struct_vec = np.array(list(feats.values())[:75], dtype=np.float32) if feats else np.zeros(75, dtype=np.float32)
+        # Extract only numerical features (excluding metadata strings such as file_id)
+        numeric_feats = [float(v) for k, v in feats.items() if isinstance(v, (int, float, np.floating))]
+        struct_vec = np.array(numeric_feats[:75], dtype=np.float32) if numeric_feats else np.zeros(75, dtype=np.float32)
         wave_emb = ppg_data.get("emb_32d", np.zeros(32, dtype=np.float32))
         
         record = MultimodalPatientRecord(
@@ -1867,3 +2114,142 @@ else:
             - **Medical Disclaimer:** This system is an algorithmic screening and research platform. It does not provide definitive medical diagnoses. True Coronary Artery Disease (CAD) diagnosis requires invasive coronary angiography or certified laboratory assays.
             """
         )
+
+    # ==============================================================================
+    # TAB: AROHAN RAG ASSISTANT
+    # ==============================================================================
+    elif active_tab == "RAG Assistant":
+        st.subheader("⚡ Arohan Medical RAG Assistant")
+        st.markdown(
+            "Evidence-grounded cardiovascular intelligence connecting peer-reviewed optical PPG research "
+            "directly with your active recording's AI/ML model telemetry."
+        )
+
+        rag_pipe = load_rag_pipeline()
+        rag_stats = rag_pipe.get_stats()
+
+        # Build active model telemetry context
+        current_context = ModelContextAdapter.build_context_summary(
+            features=feats,
+            clinical_prediction=clin_pred_info,
+            kmeans_info=kmeans_info,
+            scenario_name=selected_scenario,
+        )
+
+        # Telemetry Banner Card
+        is_live_flag = current_context.get("is_live_model", True)
+        sensor_c = current_context.get("sensor_derived", {})
+        model_c = current_context.get("model_predictions", {})
+        cluster_c = current_context.get("unsupervised_clusters", {})
+
+        st.markdown(
+            f"""
+            <div class='dash-card' style='margin-bottom:16px;'>
+                <div class='dash-card-title'>
+                    <span>CONNECTED CLINICAL CONTEXT</span>
+                    <span style='color:{"#38bdf8" if is_live_flag else "#94a3b8"}; font-weight:700;'>
+                        {"● LIVE RECORDING INFERENCE" if is_live_flag else "● SIMULATION CALIBRATION"}
+                    </span>
+                </div>
+                <div style='display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-top:8px;'>
+                    <div style='background:#0d121c; padding:8px 12px; border-radius:6px; border:1px solid #1e2533;'>
+                        <div style='font-size:0.70rem; color:#94a3b8;'>ACTIVE SCENARIO</div>
+                        <div style='font-size:0.88rem; font-weight:700; color:#fff;'>{selected_scenario}</div>
+                    </div>
+                    <div style='background:#0d121c; padding:8px 12px; border-radius:6px; border:1px solid #1e2533;'>
+                        <div style='font-size:0.70rem; color:#94a3b8;'>DERIVED HEART RATE & PRV</div>
+                        <div style='font-size:0.88rem; font-weight:700; color:#38bdf8;'>{sensor_c.get('heart_rate_bpm')} BPM / {sensor_c.get('rmssd_ms')} ms</div>
+                    </div>
+                    <div style='background:#0d121c; padding:8px 12px; border-radius:6px; border:1px solid #1e2533;'>
+                        <div style='font-size:0.70rem; color:#94a3b8;'>SUPERVISED CVD RISK</div>
+                        <div style='font-size:0.88rem; font-weight:700; color:{"#34d399" if risk_score < 40 else ("#fbbf24" if risk_score < 60 else "#f87171")};'>{model_c.get('cvd_risk_score')}/100 ({model_c.get('predicted_label')})</div>
+                    </div>
+                    <div style='background:#0d121c; padding:8px 12px; border-radius:6px; border:1px solid #1e2533;'>
+                        <div style='font-size:0.70rem; color:#94a3b8;'>SPANDAN CLUSTER</div>
+                        <div style='font-size:0.88rem; font-weight:700; color:#cbd5e1;'>Cluster {cluster_c.get('assigned_cluster')} (Archetype)</div>
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Knowledge Base Quick Stats
+        c_stat1, c_stat2, c_stat3 = st.columns(3)
+        with c_stat1:
+            st.metric("Indexed Knowledge Docs", f"{rag_stats.get('document_count', 0)} files")
+        with c_stat2:
+            st.metric("Total Text Chunks", f"{rag_stats.get('chunk_count', 0)} passages")
+        with c_stat3:
+            st.metric("Embedding Engine", f"{rag_stats.get('embedder_type', 'TF-IDF')} ({rag_stats.get('embedding_dimension', 0)}-D)")
+
+        st.markdown("<hr style='border:none; border-top:1px solid #1e2533; margin:16px 0;'/>", unsafe_allow_html=True)
+
+        # Chat and Query Input
+        st.markdown("#### 💬 Ask Arohan RAG Assistant")
+        suggested_queries = [
+            "Explain what my CVD risk score of " + str(risk_score) + "/100 actually represents.",
+            "What is the clinical significance of the APG Aging Index and PW50?",
+            "What does my Spandan K-Means cluster assignment mean?",
+            "Why is optical PPG not capable of diagnosing focal Coronary Artery Disease?",
+            "How does Pulse Rate Variability (PRV) differ physiologically from ECG HRV?",
+        ]
+
+        preset_choice = st.selectbox(
+            "Select an evidence-grounded prompt or enter custom query below:",
+            ["-- Choose a question or write custom --"] + suggested_queries,
+            index=0,
+        )
+
+        user_input = st.text_input(
+            "Enter your question about PPG physiology, clinical models, or current results:",
+            value=preset_choice if preset_choice != "-- Choose a question or write custom --" else "",
+            placeholder="e.g. Explain why resting heart rate is not used as a proxy for coronary artery disease.",
+        )
+
+        col_q1, col_q2 = st.columns([1, 4])
+        with col_q1:
+            ask_btn = st.button("🔍 Ask Knowledge Base", type="primary", use_container_width=True)
+
+        if ask_btn and user_input.strip():
+            with st.spinner("Retrieving verified medical literature and synthesizing model context..."):
+                rag_res = rag_pipe.ask(
+                    query=user_input.strip(),
+                    top_k=4,
+                    model_context=current_context,
+                )
+
+            st.markdown(
+                f"""
+                <div class='dash-card' style='margin-top:16px; border-left:3px solid #38bdf8;'>
+                    <div class='dash-card-title'>RAG SYNTHESIS & EVIDENCE REPORT</div>
+                    <div style='font-size:0.90rem; color:#f8fafc; line-height:1.6;'>
+                        {rag_res.get('answer', '')}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Display structured citations
+            citations = rag_res.get("citations", [])
+            if citations:
+                st.markdown("#### 📖 Source Literature Citations")
+                for cit in citations:
+                    st.markdown(
+                        f"""
+                        <div style='background:#0d121c; border:1px solid #1e2533; border-radius:6px; padding:10px 14px; margin-bottom:8px;'>
+                            <div style='display:flex; justify-content:space-between; align-items:center;'>
+                                <span style='font-weight:700; color:#38bdf8; font-size:0.84rem;'>[{cit.get('citation_number')}] {cit.get('title')}</span>
+                                <span style='font-size:0.72rem; color:#94a3b8; background:#1c2433; padding:2px 8px; border-radius:4px;'>Similarity: {cit.get('similarity')}</span>
+                            </div>
+                            <div style='font-size:0.75rem; color:#cbd5e1; margin-top:4px;'>
+                                <b>Section:</b> {cit.get('section')} &nbsp;|&nbsp; <b>File:</b> <code>knowledge_base/{cit.get('category')}/{cit.get('filename')}</code>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+            # Disclaimer
+            st.info(f"⚖️ {rag_res.get('disclaimer')}")

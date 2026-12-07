@@ -131,6 +131,8 @@ Branch B ingests raw continuous PPG waveforms without manual peak annotation:
 3. **Non-Linearities & Pooling**: ReLU activation followed by dual temporal pooling (Global Average Pooling + Global Max Pooling per channel).
 4. **Projection**: Projects pooled channels into a compact, L2-normalized 32-dimensional latent embedding vector $\mathbf{z} \in \mathbb{R}^{32}$.
 
+> **Implementation Note on Waveform Feature Extraction**: The 1D CNN waveform encoder (`DeepWaveformEncoder`) uses deterministic multi-scale convolutional filter banks ($k=7, 15, 31$) and random projection to extract a 32-D representation from continuous waveforms. Downstream supervised classification is performed by the multimodal Random Forest classifier. This architecture avoids spurious gradient artifacts on small clinical cohorts and does not claim end-to-end backpropagation training or a 34-layer residual network.
+
 ---
 
 ## 5. Empirical Performance Benchmark

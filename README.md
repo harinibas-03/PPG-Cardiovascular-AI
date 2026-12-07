@@ -123,8 +123,9 @@ The platform provides a dual-interface Streamlit application (`dashboard/app.py`
 | **Risk Engine** | `clinical_cvd_model.joblib` + `synthetic_hybrid_model.joblib` | Fused 107-D Vector / 75-D Features | Actual supervised probabilities ($P(\text{Healthy})$, $P(\text{CVD})$), clinical calibration formulas, explicit separation of sensor vs. lab metrics, and synthetic demonstration model (Pattern A vs Pattern B). |
 | **Fusion Layers** | `MultimodalPatientRecord` Container | Multi-branch modalities | Live unified patient container uniting Branch A (75-D physiology), Branch B (32-D 1D CNN embedding), Branch C (5-D Spandan K-Means distances), and Branch D (10-D clinical lab panel). |
 
-> **Important Diagnostic Boundaries**:
+> **Important Diagnostic Boundaries & Implementation Notes**:
 > - **Supervised Model Scope**: Classifies **Healthy Normotensive vs. CVD / Vascular Pathology (Hypertension Stages 1–2)**. It does **NOT** make a CAD-specific diagnosis.
+> - **Waveform Encoder Architecture**: Branch B (`DeepWaveformEncoder`) uses deterministic multi-scale 1D convolutional filter banks ($k=7, 15, 31$) and random projection to extract a 32-D latent embedding from standardized raw PPG waves. Supervised classification is performed downstream by the multimodal Random Forest classifier; the model does not claim end-to-end backpropagation training or a 34-layer residual neural network.
 > - **CT Provenance**: Fat Attenuation Index (FAI) and Coronary Artery Calcium (CAC) are explicitly labeled as **CT-derived, not sensor estimated**.
 > - **Synthetic Scope**: Pattern A vs Pattern B outputs are mathematical simulation artifacts for hybrid workflow demonstration, not medical diagnoses.
 

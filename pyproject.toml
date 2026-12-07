@@ -25,3 +25,7 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["arohan_ppg_cvd*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [".*", "_backup*", "build", "dist"]
