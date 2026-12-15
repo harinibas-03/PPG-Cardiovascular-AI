@@ -170,6 +170,80 @@ class ClinicalExtractiveGenerator(BaseGenerator):
                 f"- **Vascular Meaning**: Negative values correlate with youthful, compliant vascular beds, whereas higher or positive values correlate with increased arterial stiffness and peripheral wave reflections."
             )
 
+        mm = context.get("multimodal_fusion")
+        if mm:
+            mm_keywords = (
+                "multimodal", "fusion", "gate", "weight", "modality", "modalities",
+                "ecg", "imu", "motion", "sleep", "vitals", "ptt", "pat", "bp",
+                "blood pressure", "auricle", "heart failure", "lifesnaps", "dalia",
+                "missing", "quality", "provenance", "source", "baseline", "compare",
+                "risk", "score", "why", "explain", "contribut",
+            )
+            if any(w in q_lower for w in mm_keywords):
+                orig = mm.get("original_ppg_baseline", {})
+                assess = mm.get("multimodal_research_assessment", {})
+                weights = mm.get("effective_weights", {})
+                breakdown = mm.get("modality_breakdown", {})
+                contrib = mm.get("contributing_modalities", [])
+
+                base_score = orig.get("risk_score", model.get("cvd_risk_score"))
+                base_prob = orig.get("probability_cvd", model.get("p_cardiovascular_disease"))
+                notes.append(
+                    f"- **Baseline vs. Multimodal Separation**: Preserved original PPG baseline (`models/clinical_cvd_model.joblib`, unmodified) predicted **{base_score}/100** ($P(\\text{{CVD}})={base_prob}$). "
+                    + (
+                        f"Separately, the Stage 4 Gated Multimodal Research Assessment computed **{assess.get('research_risk_score')}/100** (`{assess.get('research_risk_tier')}`, delta vs. baseline: `{assess.get('delta_vs_original_ppg')}`)."
+                        if assess.get("available")
+                        else f"The separate Stage 4 Multimodal Research Assessment reported status **`{assess.get('status')}`** ({assess.get('generation_explanation')})."
+                    )
+                )
+
+                active_desc = []
+                unavailable_desc = []
+                for m_name, info in breakdown.items():
+                    w_val = float(weights.get(m_name, info.get("effective_weight", 0.0)))
+                    src = info.get("source_dataset") or "none"
+                    orig_tag = info.get("value_origin") or "unavailable"
+                    ts = info.get("timestamp_iso") or "N/A"
+                    if m_name in contrib and w_val > 0.0:
+                        active_desc.append(
+                            f"{m_name.upper()} ({w_val:.1%} weight, q={info.get('quality_score')}, origin=`{orig_tag}`, source=`{src}`, ts=`{ts}`)"
+                        )
+                    else:
+                        unavailable_desc.append(
+                            f"{m_name.upper()} (`{info.get('status')}`, weight=0.0%, origin=`{orig_tag}`)"
+                        )
+
+                if active_desc:
+                    notes.append(f"- **Contributing Modalities & Provenance**: {'; '.join(active_desc)}.")
+                if unavailable_desc:
+                    notes.append(
+                        f"- **Unavailable / Gated Modalities (Not Fabricated)**: {'; '.join(unavailable_desc)}."
+                    )
+
+                insights = mm.get("research_insights") or {}
+                if any(w in q_lower for w in ("ptt", "pat", "bp", "blood pressure")) and insights.get("ptt_vascular_insight"):
+                    ptt = insights["ptt_vascular_insight"]
+                    notes.append(
+                        f"- **Experimental BP & Vascular Timing Caveat (Pulse Transit Time)**: PAT/PTT blood pressure is strictly tagged `bp_provenance={ptt.get('bp_provenance')}` (`clinically_validated={ptt.get('clinically_validated')}`). "
+                        f"In Stage 3 resting CV, uncalibrated SBP RF had MAE={ptt.get('benchmarks', {}).get('sit_sbp_vascular_rf_mae')} mmHg ($R^2={ptt.get('benchmarks', {}).get('sit_sbp_vascular_rf_r2')}$) and is excluded from clinical vitals gating."
+                    )
+                if any(w in q_lower for w in ("auricle", "heart failure", "hf")) and insights.get("auricle_hf_insight"):
+                    aur = insights["auricle_hf_insight"]
+                    notes.append(
+                        f"- **Auricle Research Context & Confounding**: Cohort-isolated HF vs. Healthy analysis (`{aur.get('source_cohort')}`) achieved subject AUROC={aur.get('benchmarks', {}).get('multimodal_subject_auroc')} "
+                        f"(age/sex-residualized AUROC={aur.get('benchmarks', {}).get('age_sex_residualized_subject_auroc')}). Warning: {aur.get('confounding_warning')} Not a clinical HF diagnosis."
+                    )
+                if any(w in q_lower for w in ("lifesnaps", "sleep", "stress", "lifestyle")) and insights.get("lifesnaps_lifestyle_insight"):
+                    ls = insights["lifesnaps_lifestyle_insight"]
+                    notes.append(
+                        f"- **LifeSnaps Longitudinal Lifestyle Scope**: Cohort-isolated wellness metrics (`{ls.get('clinical_scope')}`) apply zero-sentinel masking and wear-adherence gating; never a cardiovascular disease diagnosis."
+                    )
+                if any(w in q_lower for w in ("dalia", "motion", "imu", "accel", "reliability", "sqi")) and insights.get("dalia_reliability_insight"):
+                    dal = insights["dalia_reliability_insight"]
+                    notes.append(
+                        f"- **PPG-DaLiA Motion-SQI Context**: 15-fold LOSO HR reliability (`<= 5 BPM` vs ECG) reached AUROC={dal.get('benchmarks', {}).get('motion_aware_hr_reliability_auroc')} vs optical-only AUROC={dal.get('benchmarks', {}).get('optical_only_hr_reliability_auroc')}."
+                    )
+
         return "\n".join(notes) if notes else None
 
     @staticmethod

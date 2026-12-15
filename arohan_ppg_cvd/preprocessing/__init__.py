@@ -18,6 +18,9 @@ from .sqi import (
     compute_kurtosis_sqi,
     compute_power_sqi,
     compute_perfusion_index,
+    compute_motion_metrics,
+    compute_ppg_motion_coherence,
+    evaluate_motion_aware_quality,
     evaluate_signal_quality,
 )
 
@@ -35,5 +38,8 @@ __all__ = [
     "compute_kurtosis_sqi",
     "compute_power_sqi",
     "compute_perfusion_index",
+    "compute_motion_metrics",
+    "compute_ppg_motion_coherence",
+    "evaluate_motion_aware_quality",
     "evaluate_signal_quality",
 ]

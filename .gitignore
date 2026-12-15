@@ -62,6 +62,7 @@ data/raw/
 data/processed/
 data/synthetic/
 data/clinical/
+data/wearable_datasets/
 data/*.zip
 data/*.parquet
 data/*.json

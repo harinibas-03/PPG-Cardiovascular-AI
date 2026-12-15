@@ -1,0 +1,294 @@
+{
+  "engine_invariance_and_gating_probe": {
+    "ppg_only_backward_compatible": {
+      "original_ppg_prob_preserved": 0.5479,
+      "research_score": 55,
+      "contributing_modalities": [
+        "ppg"
+      ],
+      "effective_weights": {
+        "ppg": 1.0,
+        "ecg": 0.0,
+        "imu": 0.0,
+        "sleep": 0.0,
+        "vitals": 0.0
+      }
+    },
+    "ppg_plus_ecg_rest_imu_sleep_cuff_bp": {
+      "original_ppg_prob_preserved": 0.5479,
+      "research_score": 32,
+      "contributing_modalities": [
+        "ppg",
+        "ecg",
+        "imu",
+        "sleep",
+        "vitals"
+      ],
+      "effective_weights": {
+        "ppg": 0.3885,
+        "ecg": 0.2536,
+        "imu": 0.1127,
+        "sleep": 0.1437,
+        "vitals": 0.1014
+      }
+    },
+    "ppg_plus_experimental_ptt_bp_and_vigorous_imu": {
+      "original_ppg_prob_preserved": 0.5479,
+      "research_score": 45,
+      "contributing_modalities": [
+        "ppg",
+        "ecg",
+        "imu"
+      ],
+      "effective_weights": {
+        "ppg": 0.5212,
+        "ecg": 0.3402,
+        "imu": 0.1386,
+        "sleep": 0.0,
+        "vitals": 0.0
+      }
+    }
+  },
+  "auricle_ablations": {
+    "cohort": "PhysioNet Auricle v1.0.0 (N=70, strictly subject-grouped 5-fold CV)",
+    "unimodal_baselines_subject_level": {
+      "demographics_confounder": {
+        "accuracy": 0.8,
+        "balanced_accuracy": 0.7976,
+        "sensitivity_recall": 0.7857,
+        "specificity": 0.8095,
+        "precision_ppv": 0.7333,
+        "negative_predictive_value_npv": 0.85,
+        "f1_score": 0.7586,
+        "confusion_matrix": {
+          "true_negatives": 34,
+          "false_positives": 8,
+          "false_negatives": 6,
+          "true_positives": 22
+        },
+        "roc_auc": 0.8563,
+        "pr_auc": 0.7909,
+        "brier_score": 0.1416
+      },
+      "ppg_only": {
+        "accuracy": 0.9286,
+        "balanced_accuracy": 0.9286,
+        "sensitivity_recall": 0.9286,
+        "specificity": 0.9286,
+        "precision_ppv": 0.8966,
+        "negative_predictive_value_npv": 0.9512,
+        "f1_score": 0.9123,
+        "confusion_matrix": {
+          "true_negatives": 39,
+          "false_positives": 3,
+          "false_negatives": 2,
+          "true_positives": 26
+        },
+        "roc_auc": 0.9906,
+        "pr_auc": 0.9868,
+        "brier_score": 0.0541
+      },
+      "ecg_pat_only": {
+        "accuracy": 0.8,
+        "balanced_accuracy": 0.7738,
+        "sensitivity_recall": 0.6429,
+        "specificity": 0.9048,
+        "precision_ppv": 0.8182,
+        "negative_predictive_value_npv": 0.7917,
+        "f1_score": 0.72,
+        "confusion_matrix": {
+          "true_negatives": 38,
+          "false_positives": 4,
+          "false_negatives": 10,
+          "true_positives": 18
+        },
+        "roc_auc": 0.8588,
+        "pr_auc": 0.8604,
+        "brier_score": 0.1383
+      },
+      "scg_resp_only": {
+        "accuracy": 0.6857,
+        "balanced_accuracy": 0.6488,
+        "sensitivity_recall": 0.4643,
+        "specificity": 0.8333,
+        "precision_ppv": 0.65,
+        "negative_predictive_value_npv": 0.7,
+        "f1_score": 0.5417,
+        "confusion_matrix": {
+          "true_negatives": 35,
+          "false_positives": 7,
+          "false_negatives": 15,
+          "true_positives": 13
+        },
+        "roc_auc": 0.6973,
+        "pr_auc": 0.6619,
+        "brier_score": 0.215
+      }
+    },
+    "gated_late_fusion_ablations_subject_level": {
+      "all_modalities_gated_fusion": {
+        "n_valid_subjects": 70,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.9429,
+          "balanced_accuracy": 0.9286,
+          "sensitivity_recall": 0.8571,
+          "specificity": 1.0,
+          "precision_ppv": 1.0,
+          "negative_predictive_value_npv": 0.913,
+          "f1_score": 0.9231,
+          "confusion_matrix": {
+            "true_negatives": 42,
+            "false_positives": 0,
+            "false_negatives": 4,
+            "true_positives": 24
+          },
+          "roc_auc": 0.9813,
+          "pr_auc": 0.9786,
+          "brier_score": 0.0882
+        }
+      },
+      "missing_scg_resp_renormalized": {
+        "n_valid_subjects": 70,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.9571,
+          "balanced_accuracy": 0.9464,
+          "sensitivity_recall": 0.8929,
+          "specificity": 1.0,
+          "precision_ppv": 1.0,
+          "negative_predictive_value_npv": 0.9333,
+          "f1_score": 0.9434,
+          "confusion_matrix": {
+            "true_negatives": 42,
+            "false_positives": 0,
+            "false_negatives": 3,
+            "true_positives": 25
+          },
+          "roc_auc": 0.9762,
+          "pr_auc": 0.9745,
+          "brier_score": 0.0734
+        }
+      },
+      "missing_ecg_pat_renormalized": {
+        "n_valid_subjects": 70,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.9143,
+          "balanced_accuracy": 0.9107,
+          "sensitivity_recall": 0.8929,
+          "specificity": 0.9286,
+          "precision_ppv": 0.8929,
+          "negative_predictive_value_npv": 0.9286,
+          "f1_score": 0.8929,
+          "confusion_matrix": {
+            "true_negatives": 39,
+            "false_positives": 3,
+            "false_negatives": 3,
+            "true_positives": 25
+          },
+          "roc_auc": 0.9898,
+          "pr_auc": 0.9859,
+          "brier_score": 0.078
+        }
+      },
+      "corrupted_ppg_ungated": {
+        "n_valid_subjects": 70,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.5143,
+          "balanced_accuracy": 0.4881,
+          "sensitivity_recall": 0.3571,
+          "specificity": 0.619,
+          "precision_ppv": 0.3846,
+          "negative_predictive_value_npv": 0.5909,
+          "f1_score": 0.3704,
+          "confusion_matrix": {
+            "true_negatives": 26,
+            "false_positives": 16,
+            "false_negatives": 18,
+            "true_positives": 10
+          },
+          "roc_auc": 0.6845,
+          "pr_auc": 0.5764,
+          "brier_score": 0.22
+        }
+      },
+      "corrupted_ppg_sqi_gated": {
+        "n_valid_subjects": 70,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.8286,
+          "balanced_accuracy": 0.8036,
+          "sensitivity_recall": 0.6786,
+          "specificity": 0.9286,
+          "precision_ppv": 0.8636,
+          "negative_predictive_value_npv": 0.8125,
+          "f1_score": 0.76,
+          "confusion_matrix": {
+            "true_negatives": 39,
+            "false_positives": 3,
+            "false_negatives": 9,
+            "true_positives": 19
+          },
+          "roc_auc": 0.9133,
+          "pr_auc": 0.8991,
+          "brier_score": 0.1313
+        }
+      },
+      "age_matched_21_57_gated_fusion": {
+        "n_valid_subjects": 54,
+        "coverage_pct": 100.0,
+        "metrics": {
+          "accuracy": 0.9074,
+          "balanced_accuracy": 0.8529,
+          "sensitivity_recall": 0.7059,
+          "specificity": 1.0,
+          "precision_ppv": 1.0,
+          "negative_predictive_value_npv": 0.881,
+          "f1_score": 0.8276,
+          "confusion_matrix": {
+            "true_negatives": 37,
+            "false_positives": 0,
+            "false_negatives": 5,
+            "true_positives": 12
+          },
+          "roc_auc": 0.965,
+          "pr_auc": 0.9496,
+          "brier_score": 0.1039
+        }
+      }
+    }
+  },
+  "dalia_motion_gating_ablations": {
+    "cohort": "PPG-DaLiA (15 subjects, 4310 windows)",
+    "ungated_all_windows": {
+      "n_windows": 4310,
+      "retention_pct": 100.0,
+      "hr_mae_bpm": 8.666,
+      "within_5bpm_pct": 50.56,
+      "prv_rmssd_mae_ms": 239.18
+    },
+    "optical_sqi_only_gate": {
+      "n_windows": 4310,
+      "retention_pct": 100.0,
+      "hr_mae_bpm": 8.666,
+      "within_5bpm_pct": 50.56,
+      "prv_rmssd_mae_ms": 239.18
+    },
+    "stage4_motion_aware_gate": {
+      "n_windows": 1536,
+      "retention_pct": 35.64,
+      "hr_mae_bpm": 3.764,
+      "within_5bpm_pct": 74.22,
+      "prv_rmssd_mae_ms": 188.14
+    },
+    "rejected_noisy_motion_subset": {
+      "n_windows": 2774,
+      "retention_pct": 64.36,
+      "hr_mae_bpm": 11.38,
+      "within_5bpm_pct": 37.45,
+      "prv_rmssd_mae_ms": 267.45
+    }
+  }
+}

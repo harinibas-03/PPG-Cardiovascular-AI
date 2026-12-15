@@ -1,0 +1,18 @@
+{
+  "dalia_windows": 4310,
+  "dalia_optical_pass_pct": 100.0,
+  "dalia_optical_accepted_hr_mae": 8.67,
+  "dalia_optical_accepted_rmssd_mae": 239.18,
+  "dalia_motion_pass_pct": 57.54,
+  "dalia_motion_accepted_hr_mae": 5.0,
+  "dalia_motion_accepted_rmssd_mae": 214.3,
+  "dalia_motion_rejected_hr_mae": 13.63,
+  "ptt_windows": 1043,
+  "ptt_ir_optical_pass_pct": 98.85,
+  "ptt_ir_optical_accepted_hr_mae": 7.76,
+  "ptt_ir_motion_pass_pct": 35.47,
+  "ptt_ir_motion_accepted_hr_mae": 3.01,
+  "ptt_grn_motion_accepted_hr_mae": 0.96,
+  "ptt_grn_motion_accepted_rmssd_mae": 28.39,
+  "elapsed_sec": 648.1
+}

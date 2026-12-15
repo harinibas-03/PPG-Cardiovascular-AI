@@ -66,6 +66,11 @@ from arohan_ppg_cvd.models.multimodal_schema import (
     MultimodalPatientRecord,
     MultimodalFusionCoordinator,
 )
+from arohan_ppg_cvd.models.gated_fusion import (
+    GatedMultimodalFusionEngine,
+    Stage3ResearchBridge,
+    build_stage4_patient_record,
+)
 from arohan_ppg_cvd.rag import ArohanRAGPipeline, ModelContextAdapter
 
 # Page Configuration
@@ -165,6 +170,19 @@ def load_rag_pipeline():
     except Exception as e:
         print(f"Warning: RAG indexing encountered an issue: {e}")
     return rag
+
+@st.cache_data(show_spinner=False)
+def load_stage3_cohort_summary() -> dict:
+    """Load precomputed Stage 3 cohort benchmark summary if available."""
+    report_path = resolve_project_path("reports/stage3_cohort_results.json")
+    if not os.path.exists(report_path):
+        return {}
+    try:
+        with open(report_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
 
 @st.cache_data(show_spinner=False)
 def load_default_spandan_signal():
@@ -2052,6 +2070,208 @@ else:
             "fusion_status": "Ready for multimodal integration with clinical text embeddings (BioClinicalBERT).",
         })
 
+        st.markdown("<hr style='border:none; border-top:1px solid #1e2533; margin:20px 0;'/>", unsafe_allow_html=True)
+        st.markdown("#### 🛡️ Stage 4: Quality-Gated Multimodal Research Assessment (Separate from Baseline)")
+        st.caption(
+            "Preserves Arohan's original single-channel PPG prediction (`models/clinical_cvd_model.joblib`) untouched as an independent baseline, "
+            "while evaluating any available additional wearable modalities through quality-aware gating."
+        )
+
+        # Load isolated Stage 3 cohort summary benchmarks (cached)
+        stage3_data = load_stage3_cohort_summary()
+
+        profile_options = [
+            "Active Recording Only (Single-Channel PPG)",
+            "Multimodal Wearable Profile (PPG + ECG + Rest IMU + Sleep + Cuff Vitals)",
+            "High-Motion + Experimental PTT BP Gate Stress Test",
+        ]
+        default_idx = profile_options.index(
+            st.session_state.get("stage4_profile_mode", profile_options[0])
+        ) if st.session_state.get("stage4_profile_mode") in profile_options else 0
+        stage4_mode = st.selectbox(
+            "Stage 4 Multimodal Input Configuration:",
+            profile_options,
+            index=default_idx,
+            key="stage4_profile_select",
+        )
+        st.session_state["stage4_profile_mode"] = stage4_mode
+
+        stage3_sources_selected = st.multiselect(
+            "Attach Isolated Stage 3 Cohort Research Context (Non-Combined):",
+            ["auricle", "pulse_transit_time", "lifesnaps", "ppg_dalia"],
+            default=st.session_state.get(
+                "stage4_selected_cohorts",
+                ["auricle", "pulse_transit_time", "lifesnaps", "ppg_dalia"] if stage3_data else [],
+            ),
+            key="stage4_cohort_select",
+        )
+        st.session_state["stage4_selected_cohorts"] = stage3_sources_selected
+
+        s4_accel, s4_ecg, s4_sleep, s4_vitals = None, None, None, None
+        s4_origin = "measured" if is_custom_recording else "synthetic"
+        s4_source = active_fid if is_custom_recording else f"dashboard_active_signal ({selected_scenario})"
+
+        if stage4_mode == profile_options[1]:
+            # Rest IMU (~0.015g dynamic RMS), measured ECG + cuff BP, adherent LifeSnaps-like sleep
+            rng_imu = np.random.default_rng(42)
+            s4_accel = np.column_stack([
+                0.012 * np.sin(np.linspace(0, 10, max(len(active_signal), 300))),
+                0.008 * np.cos(np.linspace(0, 10, max(len(active_signal), 300))),
+                np.ones(max(len(active_signal), 300)) + rng_imu.normal(0, 0.005, max(len(active_signal), 300)),
+            ])
+            s4_ecg = {
+                "heart_rate_bpm": round(float(feats.get("hr_bpm", 68.0)), 1),
+                "rpeak_count": max(15, int(len(active_signal) / max(active_fs, 1.0))),
+                "rmssd_ms": round(float(feats.get("rmssd_ms", 42.0)), 1),
+                "sdnn_ms": round(float(feats.get("sdnn_ms", 48.0)), 1),
+                "pat_foot_ms": 276.5,
+                "pat_peak_ms": 348.2,
+                "value_origin": "external_supplied",
+                "source_dataset": "wearable_ecg_profile_demo",
+                "sampling_rate_hz": 250.0,
+                "quality_acceptable": True,
+                "quality_score": 0.92,
+            }
+            s4_sleep = {
+                "sleep_duration_hours": 7.1,
+                "sleep_efficiency_pct": 91.5,
+                "nocturnal_rmssd_ms": 46.0,
+                "nrem_hr_bpm": 59.5,
+                "adherence_days": 24,
+                "passes_adherence_gate": True,
+                "lifestyle_phenotype_cluster": 0,
+                "value_origin": "external_supplied",
+                "source_dataset": "longitudinal_sleep_demo",
+                "quality_score": 0.88,
+            }
+            s4_vitals = {
+                "systolic_bp_mmhg": 122.0,
+                "diastolic_bp_mmhg": 78.0,
+                "bp_origin": "measured_cuff",
+                "spo2_pct": 98.0,
+                "respiratory_rate_bpm": 15.0,
+                "source_dataset": "external_cuff_reference",
+                "quality_acceptable": True,
+                "quality_score": 0.94,
+            }
+        elif stage4_mode == profile_options[2]:
+            # Vigorous motion IMU (>0.30g RMS) + experimental uncalibrated PTT BP (strictly gated out)
+            t_m = np.linspace(0, 20, max(len(active_signal), 300))
+            s4_accel = np.column_stack([
+                0.42 * np.sin(2.0 * np.pi * 2.1 * t_m),
+                0.31 * np.cos(2.0 * np.pi * 2.1 * t_m),
+                1.0 + 0.25 * np.sin(2.0 * np.pi * 2.1 * t_m),
+            ])
+            s4_ecg = {
+                "heart_rate_bpm": 114.0,
+                "rpeak_count": 35,
+                "rmssd_ms": 18.0,
+                "pat_foot_ms": 228.0,
+                "value_origin": "external_supplied",
+                "source_dataset": "motion_ecg_stress_demo",
+                "sampling_rate_hz": 500.0,
+                "quality_acceptable": True,
+                "quality_score": 0.85,
+            }
+            s4_vitals = {
+                "systolic_bp_mmhg": 134.5,
+                "diastolic_bp_mmhg": 84.0,
+                "bp_origin": "experimental_estimate",
+                "spo2_pct": 97.5,
+                "source_dataset": "ptt_experimental_regression",
+            }
+
+        s4_insights = (
+            Stage3ResearchBridge.from_stage3_report(stage3_data, include_sources=stage3_sources_selected)
+            if stage3_data and stage3_sources_selected
+            else None
+        )
+        s4_record = build_stage4_patient_record(
+            patient_id=active_fid,
+            ppg_features=feats,
+            waveform_embedding_32d=wave_emb,
+            baseline_prediction=clin_pred_info,
+            sampling_rate_hz=active_fs,
+            source_dataset=s4_source,
+            value_origin=s4_origin,
+            ppg_signal=active_signal,
+            accel=s4_accel,
+            fs_imu=active_fs,
+            ecg_metrics=s4_ecg,
+            sleep_metrics=s4_sleep,
+            vitals_metrics=s4_vitals,
+            research_insights=s4_insights,
+            age=54.0,
+            sex="M",
+            bmi=25.0,
+        )
+        s4_engine = GatedMultimodalFusionEngine()
+        s4_result = s4_engine.assess(s4_record, original_ppg_prediction=clin_pred_info)
+        st.session_state["stage4_record"] = s4_record
+        st.session_state["stage4_fusion_result"] = s4_result
+
+        orig_base = s4_result["original_ppg_baseline"]
+        mm_assess = s4_result["multimodal_research_assessment"]
+        orig_score_disp = f"{orig_base.get('risk_score')}/100" if orig_base.get("risk_score") is not None else "N/A"
+        mm_score_disp = f"{mm_assess.get('research_risk_score')}/100" if mm_assess.get("available") else "Insufficient"
+        mm_delta_disp = (
+            f"{mm_assess['delta_vs_original_ppg']:+.3f}"
+            if mm_assess.get("delta_vs_original_ppg") is not None
+            else "N/A"
+        )
+
+        comp_c1, comp_c2 = st.columns(2)
+        with comp_c1:
+            render_html(
+                f"""
+                <div class='dash-card' style='border-left:4px solid #38bdf8;'>
+                    <div class='dash-card-title'>ORIGINAL CLINICAL PPG BASELINE (PRESERVED)</div>
+                    <div class='dash-metric-big' style='font-size:2.0rem; color:#38bdf8;'>{orig_score_disp}</div>
+                    <div style='font-size:0.85rem; color:#e2e8f0; margin-top:4px;'><b>Tier:</b> {orig_base.get('risk_tier', 'N/A')} | <b>P(CVD):</b> {orig_base.get('probability_cvd')}</div>
+                    <div style='font-size:0.74rem; color:#94a3b8; margin-top:6px;'>{orig_base.get('model_provenance')}</div>
+                </div>
+                """
+            )
+        with comp_c2:
+            mm_color = "#a855f7" if mm_assess.get("available") else "#f59e0b"
+            render_html(
+                f"""
+                <div class='dash-card' style='border-left:4px solid {mm_color};'>
+                    <div class='dash-card-title'>SEPARATE MULTIMODAL RESEARCH ASSESSMENT (NON-DIAGNOSTIC)</div>
+                    <div class='dash-metric-big' style='font-size:2.0rem; color:{mm_color};'>{mm_score_disp}</div>
+                    <div style='font-size:0.85rem; color:#e2e8f0; margin-top:4px;'><b>Tier:</b> {mm_assess.get('research_risk_tier')} | <b>Delta vs Baseline:</b> {mm_delta_disp}</div>
+                    <div style='font-size:0.74rem; color:#94a3b8; margin-top:6px;'>{mm_assess.get('generation_explanation')}</div>
+                </div>
+                """
+            )
+
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+        st.markdown("##### 📊 Modality Availability, Quality Gates, Weights & Provenance")
+        breakdown_rows = []
+        for m_name, info in s4_result["modality_breakdown"].items():
+            breakdown_rows.append({
+                "Modality": m_name.upper(),
+                "Gate Status": info["status"],
+                "Available": "Yes" if info["available"] else "No",
+                "Quality Score": info["quality_score"],
+                "Effective Weight (%)": round(info["effective_weight"] * 100.0, 1),
+                "Origin Tag": info["value_origin"],
+                "Source": info["source_dataset"] or "—",
+                "Timestamp (UTC)": (info["timestamp_iso"] or "—")[:19],
+                "Details": info["explanation"],
+            })
+        st.dataframe(pd.DataFrame(breakdown_rows), width="stretch", hide_index=True)
+
+        if s4_result["missing_and_unreliable_warnings"]:
+            with st.expander("⚠️ Missing-Modality, Quality Gate & Experimental Caveat Notices", expanded=True):
+                for w_msg in s4_result["missing_and_unreliable_warnings"]:
+                    st.warning(w_msg)
+
+        if s4_result.get("research_insights"):
+            with st.expander("🔬 Attached Isolated Stage 3 Cohort Research Context", expanded=False):
+                st.json(s4_result["research_insights"])
+        st.info(s4_result["clinical_disclaimer"])
+
     # ==============================================================================
     # TAB: HEALTHY TIP
     # ==============================================================================
@@ -2128,12 +2348,37 @@ else:
         rag_pipe = load_rag_pipeline()
         rag_stats = rag_pipe.get_stats()
 
-        # Build active model telemetry context
+        # Ensure Stage 4 Multimodal context exists (defaults safely to active single-channel PPG only)
+        s4_rec_rag = st.session_state.get("stage4_record")
+        s4_res_rag = st.session_state.get("stage4_fusion_result")
+        if s4_res_rag is None:
+            stage3_data_rag = load_stage3_cohort_summary()
+            stage3_insights_rag = (
+                Stage3ResearchBridge.from_stage3_report(stage3_data_rag)
+                if stage3_data_rag
+                else None
+            )
+            s4_rec_rag = build_stage4_patient_record(
+                patient_id=active_fid,
+                ppg_features=feats,
+                waveform_embedding_32d=ppg_data.get("emb_32d", np.zeros(32, dtype=np.float32)),
+                baseline_prediction=clin_pred_info,
+                sampling_rate_hz=active_fs,
+                source_dataset=active_fid if is_custom_recording else f"dashboard_active_signal ({selected_scenario})",
+                value_origin="measured" if is_custom_recording else "synthetic",
+                ppg_signal=active_signal,
+                research_insights=stage3_insights_rag,
+            )
+            s4_res_rag = GatedMultimodalFusionEngine().assess(s4_rec_rag, original_ppg_prediction=clin_pred_info)
+
+        # Build active model telemetry context (preserving baseline + attaching Stage 4 provenance)
         current_context = ModelContextAdapter.build_context_summary(
             features=feats,
             clinical_prediction=clin_pred_info,
             kmeans_info=kmeans_info,
             scenario_name=selected_scenario,
+            multimodal_record=s4_rec_rag,
+            gated_fusion_result=s4_res_rag,
         )
 
         # Telemetry Banner Card
@@ -2189,10 +2434,12 @@ else:
         st.markdown("#### 💬 Ask Arohan RAG Assistant")
         suggested_queries = [
             "Explain what my CVD risk score of " + str(risk_score) + "/100 actually represents.",
+            "How does the separate multimodal gated fusion assessment compare to the original baseline PPG model, and which modalities contributed?",
+            "Why is cuffless PAT/PTT blood pressure treated as an experimental estimate rather than a clinical measurement?",
             "What is the clinical significance of the APG Aging Index and PW50?",
             "What does my Spandan K-Means cluster assignment mean?",
             "Why is optical PPG not capable of diagnosing focal Coronary Artery Disease?",
-            "How does Pulse Rate Variability (PRV) differ physiologically from ECG HRV?",
+            "How does motion-aware SQI handle wrist PPG reliability and missing modalities?",
         ]
 
         preset_choice = st.selectbox(

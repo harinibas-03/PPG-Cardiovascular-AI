@@ -27,6 +27,8 @@ class ModelContextAdapter:
         kmeans_info: Optional[Dict[str, Any]] = None,
         scenario_name: str = "Active Recording (Live Model)",
         lab_values: Optional[Dict[str, Any]] = None,
+        multimodal_record: Optional[Any] = None,
+        gated_fusion_result: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Build a comprehensive context dictionary from active session outputs."""
         feats = features or {}
@@ -93,6 +95,37 @@ class ModelContextAdapter:
                 "note": "These laboratory assays are external clinical references, NOT estimated from optical PPG sensors.",
             },
         }
+
+        # 4. Stage 4 Gated Multimodal Fusion Context (Optional, Separate Research Assessment)
+        fusion_payload = gated_fusion_result
+        if fusion_payload is None and multimodal_record is not None:
+            from arohan_ppg_cvd.models.gated_fusion import GatedMultimodalFusionEngine
+            fusion_payload = GatedMultimodalFusionEngine().assess(
+                multimodal_record, original_ppg_prediction=clin
+            )
+
+        if fusion_payload is not None:
+            context["multimodal_fusion"] = {
+                "engine_version": fusion_payload.get("engine_version"),
+                "original_ppg_baseline": fusion_payload.get("original_ppg_baseline", {}),
+                "multimodal_research_assessment": fusion_payload.get("multimodal_research_assessment", {}),
+                "contributing_modalities": fusion_payload.get("contributing_modalities", []),
+                "effective_weights": fusion_payload.get("effective_weights", {}),
+                "modality_breakdown": fusion_payload.get("modality_breakdown", {}),
+                "research_insights": fusion_payload.get("research_insights"),
+                "missing_and_unreliable_warnings": fusion_payload.get("missing_and_unreliable_warnings", []),
+                "clinical_disclaimer": fusion_payload.get("clinical_disclaimer"),
+            }
+        elif multimodal_record is not None and hasattr(multimodal_record, "get_modality_availability"):
+            context["multimodal_fusion"] = {
+                "modality_breakdown": multimodal_record.get_modality_availability(),
+                "research_insights": (
+                    multimodal_record.research_insights.to_dict()
+                    if getattr(multimodal_record, "research_insights", None) is not None
+                    else None
+                ),
+            }
+
         return context
 
     @staticmethod
@@ -111,10 +144,39 @@ class ModelContextAdapter:
             f"- **Derived Heart Rate**: {sensor.get('heart_rate_bpm')} BPM (Signal Quality: sSQI={sensor.get('skewness_sqi')}, pSQI={sensor.get('cardiac_power_sqi')})",
             f"- **Autonomic PRV (RMSSD / SDNN)**: {sensor.get('rmssd_ms')} ms / {sensor.get('sdnn_ms')} ms",
             f"- **Vascular Inflection**: APG Aging Index = {sensor.get('apg_aging_index')}, PW50 = {sensor.get('pulse_width_50_ms')} ms",
-            f"- **Supervised Classifier Output**: CVD Risk Score = {model.get('cvd_risk_score')}/100 | P(CVD)={model.get('p_cardiovascular_disease')}, P(Healthy)={model.get('p_healthy_normotensive')}",
+            f"- **Supervised Classifier Output (Original Baseline PPG)**: CVD Risk Score = {model.get('cvd_risk_score')}/100 | P(CVD)={model.get('p_cardiovascular_disease')}, P(Healthy)={model.get('p_healthy_normotensive')}",
             f"- **Supervised Classification**: {model.get('predicted_label')} (Scope: {model.get('target_disease_scope')})",
             f"- **Unsupervised Cluster**: Cluster {cluster.get('assigned_cluster')} ({cluster.get('description')})",
             f"- **External Reference Labs**: TC={labs.get('total_cholesterol_mg_dl')} mg/dL, LDL={labs.get('ldl_cholesterol_mg_dl')} mg/dL (External reference, not optical)",
         ]
+
+        mm = context.get("multimodal_fusion")
+        if mm:
+            assess = mm.get("multimodal_research_assessment", {})
+            weights = mm.get("effective_weights", {})
+            breakdown = mm.get("modality_breakdown", {})
+            lines.append("")
+            lines.append("### Stage 4 Separate Multimodal Research Assessment (Non-Diagnostic)")
+            if assess.get("available"):
+                lines.append(
+                    f"- **Multimodal Research Score**: {assess.get('research_risk_score')}/100 "
+                    f"(P_research={assess.get('research_probability')}, Tier={assess.get('research_risk_tier')}, "
+                    f"Delta vs Baseline PPG={assess.get('delta_vs_original_ppg')})"
+                )
+            else:
+                lines.append(
+                    f"- **Multimodal Research Status**: {assess.get('status', 'unavailable')} — {assess.get('generation_explanation', 'No valid modalities')}"
+                )
+            contrib_parts = [f"{m.upper()}={weights.get(m, 0.0):.1%}" for m in mm.get("contributing_modalities", [])]
+            lines.append(f"- **Contributing Modalities**: {', '.join(contrib_parts) if contrib_parts else 'None (all gated or unavailable)'}")
+            for mod_name, info in breakdown.items():
+                lines.append(
+                    f"  - `{mod_name.upper()}`: status={info.get('status')}, available={info.get('available')}, "
+                    f"quality={info.get('quality_score')}, weight={info.get('effective_weight', 0.0):.1%}, "
+                    f"origin={info.get('value_origin')}, source={info.get('source_dataset')}, ts={info.get('timestamp_iso')}"
+                )
+            for w in mm.get("missing_and_unreliable_warnings", [])[:6]:
+                lines.append(f"  - **Notice**: {w}")
+
         return "\n".join(lines)
 
