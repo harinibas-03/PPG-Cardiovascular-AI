@@ -494,7 +494,7 @@ if st.session_state["current_page"] == "overview":
     with h_col2:
         st.write("")
     with h_col3:
-        if st.button("Open Dashboard ➔", type="primary", use_container_width=True):
+        if st.button("Open Dashboard ➔", type="primary", width="stretch"):
             st.session_state["current_page"] = "dashboard"
             st.session_state["active_nav"] = "Dashboard"
             st.rerun()
@@ -568,7 +568,7 @@ if st.session_state["current_page"] == "overview":
                         sqi_val = up_feats.get("sSQI", 0)
                         st.info(f"📊 Signal Conditioning Complete — Heart Rate: **{hr_est:.1f} BPM** | sSQI: **{sqi_val:.3f}** | Peaks: **{up_feats.get('detected_peaks_count', 0)}**")
                     
-                    if st.button("View Patient in Comprehensive Dashboard ➔", type="primary", use_container_width=True):
+                    if st.button("View Patient in Comprehensive Dashboard ➔", type="primary", width="stretch"):
                         st.session_state["current_page"] = "dashboard"
                         st.session_state["active_nav"] = "Dashboard"
                         st.session_state["active_scenario"] = "Active Patient Upload"
@@ -586,7 +586,7 @@ if st.session_state["current_page"] == "overview":
                     "file_id": fname.split(".")[0],
                 }
                 st.success(f"📄 Clinical document '{fname}' ({ext.upper()}) received! Standard laboratory biomarker extraction activated.")
-                if st.button("Proceed to AI Intelligence Dashboard ➔", type="primary", use_container_width=True):
+                if st.button("Proceed to AI Intelligence Dashboard ➔", type="primary", width="stretch"):
                     st.session_state["current_page"] = "dashboard"
                     st.session_state["active_nav"] = "Dashboard"
                     st.rerun()
@@ -595,7 +595,7 @@ if st.session_state["current_page"] == "overview":
             up_rec = st.session_state["uploaded_patient_data"]
             f_label = up_rec.get("file_id") or up_rec.get("document_name") or "active_patient"
             st.info(f"📁 Active Patient Record: **{f_label}** is loaded in memory.")
-            if st.button("Return to Comprehensive Dashboard ➔", type="primary", use_container_width=True):
+            if st.button("Return to Comprehensive Dashboard ➔", type="primary", width="stretch"):
                 st.session_state["current_page"] = "dashboard"
                 st.session_state["active_nav"] = "Dashboard"
                 st.session_state["active_scenario"] = "Active Patient Upload"
@@ -881,7 +881,7 @@ else:
                     nav_label,
                     key=f"side_btn_{nav_id}",
                     type="primary" if is_active else "secondary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     if nav_id == "Patient Overview":
                         st.session_state["current_page"] = "overview"
@@ -952,12 +952,12 @@ else:
         st.session_state["active_scenario"] = selected_scenario
 
     with top_ov:
-        if st.button("◎ Patient Overview", key="top_btn_overview", use_container_width=True):
+        if st.button("◎ Patient Overview", key="top_btn_overview", width="stretch"):
             st.session_state["current_page"] = "overview"
             st.rerun()
 
     with top_up:
-        if st.button("↥ Upload Report", key="top_btn_upload", use_container_width=True):
+        if st.button("↥ Upload Report", key="top_btn_upload", width="stretch"):
             st.session_state["current_page"] = "overview"
             st.rerun()
 
@@ -969,7 +969,7 @@ else:
         )
 
     with top_moon:
-        st.button("☾", key="top_btn_moon", use_container_width=True, help="Dark Mode Active")
+        st.button("☾", key="top_btn_moon", width="stretch", help="Dark Mode Active")
 
     # Determine Scenario Metrics & Actual Model Output Integration
     p_cvd_actual = float(clin_pred_info.get("probability_cvd", 0.3811))
@@ -1255,7 +1255,65 @@ else:
 
             st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
 
-            # Row 4: Cardiac Readouts & Lab Summary
+            # Row 4: Cardiac Readouts & Lab Summary (strictly distinguishing genuine measured telemetry vs Demo/Simulated)
+            s4_rec_dash = st.session_state.get("stage4_record")
+            _genuine_origins = {"measured", "measured_cuff", "measured_cnap", "external_supplied"}
+
+            def _is_genuine_provenance(prov) -> bool:
+                if prov is None or not getattr(prov, "available", False):
+                    return False
+                orig = str(getattr(prov, "value_origin", "unavailable")).lower()
+                if orig not in _genuine_origins:
+                    return False
+                meta_txt = f"{getattr(prov, 'source_dataset', '') or ''} {getattr(prov, 'notes', '') or ''}".lower()
+                return not any(tag in meta_txt for tag in ("demo", "simulated", "synthetic", "experimental"))
+
+            has_s4_ecg_pat = (
+                s4_rec_dash is not None
+                and getattr(s4_rec_dash, "ecg_modality", None) is not None
+                and s4_rec_dash.ecg_modality.provenance.available
+                and s4_rec_dash.ecg_modality.pat_foot_ms is not None
+            )
+            has_genuine_ptt = has_s4_ecg_pat and _is_genuine_provenance(s4_rec_dash.ecg_modality.provenance)
+
+            has_s4_spo2 = (
+                s4_rec_dash is not None
+                and getattr(s4_rec_dash, "vitals_modality", None) is not None
+                and s4_rec_dash.vitals_modality.provenance.available
+                and s4_rec_dash.vitals_modality.spo2_pct is not None
+            )
+            has_genuine_spo2 = has_s4_spo2 and _is_genuine_provenance(s4_rec_dash.vitals_modality.provenance)
+
+            if has_genuine_ptt:
+                ptt_disp_val = f"{s4_rec_dash.ecg_modality.pat_foot_ms:.1f} ms"
+                ptt_src = s4_rec_dash.ecg_modality.provenance.source_dataset or "Wearable ECG/PPG"
+                ptt_orig = s4_rec_dash.ecg_modality.provenance.value_origin
+                ptt_disp_pill = f"<span class='status-pill-blue'>Measured ({ptt_orig}: {ptt_src})</span>"
+            elif has_s4_ecg_pat:
+                ptt_disp_val = f"{s4_rec_dash.ecg_modality.pat_foot_ms:.1f} ms"
+                ptt_disp_pill = "<span class='status-pill-yellow'>Demo / Simulated (Stage 4 Preset &middot; Not derived from PPG)</span>"
+            else:
+                ptt_disp_val = "228 ms"
+                ptt_disp_pill = "<span class='status-pill-yellow'>Demo / Simulated (Not derived from PPG)</span>"
+
+            if has_genuine_spo2:
+                spo2_disp_val = f"{s4_rec_dash.vitals_modality.spo2_pct:.1f}%"
+                spo2_src = s4_rec_dash.vitals_modality.provenance.source_dataset or "External Oximeter"
+                spo2_orig = s4_rec_dash.vitals_modality.provenance.value_origin
+                spo2_disp_pill = f"<span class='status-pill-green'>Measured ({spo2_orig}: {spo2_src})</span>"
+            elif has_s4_spo2:
+                spo2_disp_val = f"{s4_rec_dash.vitals_modality.spo2_pct:.1f}%"
+                spo2_disp_pill = "<span class='status-pill-yellow'>Demo / Simulated (Stage 4 Preset &middot; Not derived from PPG)</span>"
+            else:
+                spo2_disp_val = "98%"
+                spo2_disp_pill = "<span class='status-pill-yellow'>Demo / Simulated (Not derived from PPG)</span>"
+
+            cardiac_header_tag = (
+                "Mixed PPG + Genuine Wearable Measurements"
+                if (has_genuine_ptt or has_genuine_spo2)
+                else "Non-PPG Fields: Demo / Simulated"
+            )
+
             r_col1, r_col2 = st.columns(2)
             with r_col1:
                 st.markdown(
@@ -1263,31 +1321,31 @@ else:
                     <div class='dash-card'>
                         <div class='dash-card-title'>
                             <span>CARDIAC READOUTS</span>
-                            <span style='font-size:0.68rem; color:#94a3b8; font-weight:normal;'>Ref. Sensor Readouts</span>
+                            <span style='font-size:0.68rem; color:#94a3b8; font-weight:normal;'>{cardiac_header_tag}</span>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>BLOOD PRESSURE (BP)</span>
                             <div><b>{bp_val} mmHg</b> &nbsp; {bp_pill}</div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
-                            <span style='color:#94a3b8;'>HEART RATE (HR)</span>
+                            <span style='color:#94a3b8;'>HEART RATE (HR &middot; PPG)</span>
                             <div><b>{hr_val} BPM</b> &nbsp; <span class='status-pill-blue'>NSR</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>CORRECTED QT (QTC)</span>
-                            <div><b>421 ms</b> &nbsp; <span class='status-pill-blue'>NORMAL</span></div>
+                            <div><b>421 ms</b> &nbsp; <span class='status-pill-yellow'>Demo / Simulated (Not derived from PPG)</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>ST SEGMENT</span>
-                            <div><b>0.00 mV</b> &nbsp; <span class='status-pill-blue'>ISOELECTRIC</span></div>
+                            <div><b>0.00 mV</b> &nbsp; <span class='status-pill-yellow'>Demo / Simulated (Not derived from PPG)</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
-                            <span style='color:#94a3b8;'>PULSE TRANSIT TIME (PTT)</span>
-                            <div><b>228 ms</b></div>
+                            <span style='color:#94a3b8;'>PULSE TRANSIT TIME (PTT / PAT)</span>
+                            <div><b>{ptt_disp_val}</b> &nbsp; {ptt_disp_pill}</div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>OXYGEN SATURATION (SPO2)</span>
-                            <div><b>98%</b></div>
+                            <div><b>{spo2_disp_val}</b> &nbsp; {spo2_disp_pill}</div>
                         </div>
                     </div>
                     """,
@@ -1299,23 +1357,23 @@ else:
                     <div class='dash-card'>
                         <div class='dash-card-title'>
                             <span>LAB SUMMARY</span>
-                            <span style='font-size:0.68rem; color:#94a3b8; font-weight:normal;'>External Lab Assays</span>
+                            <span style='font-size:0.68rem; color:#f59e0b; font-weight:600;'>Demo / Simulated (Not derived from PPG)</span>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>TOTAL CHOLESTEROL</span>
-                            <div><b>180 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span></div>
+                            <div><b>180 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span> &nbsp; <span class='status-pill-yellow'>Demo / Simulated</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>LDL CHOLESTEROL</span>
-                            <div><b>48 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span></div>
+                            <div><b>48 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span> &nbsp; <span class='status-pill-yellow'>Demo / Simulated</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1a2333; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>HDL CHOLESTEROL</span>
-                            <div><b>55 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span></div>
+                            <div><b>55 mg/dL</b> &nbsp; <span class='status-pill-green'>NORMAL</span> &nbsp; <span class='status-pill-yellow'>Demo / Simulated</span></div>
                         </div>
                         <div style='display:flex; justify-content:space-between; align-items:center; padding:6px 0; font-size:0.8rem;'>
                             <span style='color:#94a3b8;'>TRIGLYCERIDES</span>
-                            <div><b>386 mg/dL</b> &nbsp; <span class='status-pill-yellow'>BORDERLINE</span></div>
+                            <div><b>386 mg/dL</b> &nbsp; <span class='status-pill-yellow'>BORDERLINE</span> &nbsp; <span class='status-pill-yellow'>Demo / Simulated</span></div>
                         </div>
                     </div>
                     """,
@@ -1334,7 +1392,7 @@ else:
                             <span style='color:{"#10b981" if clf_class == "NORM" else "#ef4444"}; font-size:1.2rem;'>●</span>
                             <div>
                                 <div style='font-size:0.75rem; font-weight:700; color:#94a3b8; letter-spacing:0.06em;'>
-                                    ECHONEXT 1D RESNET-34 DEEP LEARNING (IN-APP)
+                                    MULTI-SCALE PHYSIOLOGICAL 1D WAVEFORM ENCODER + RF FUSION (IN-APP)
                                 </div>
                                 <div style='display:flex; align-items:center; gap:12px; margin-top:3px;'>
                                     <span style='font-size:0.95rem; font-weight:700;'>Classified:</span>
@@ -1350,7 +1408,7 @@ else:
                     unsafe_allow_html=True,
                 )
             with banner_col2:
-                if st.button("⚡ Re-Infer", use_container_width=True, help="Trigger real-time inference on the active recording"):
+                if st.button("⚡ Re-Infer", width="stretch", help="Trigger real-time inference on the active recording"):
                     st.toast("⚡ Real-time inference updated across all multi-branch models!", icon="🫀")
                     st.rerun()
 
@@ -1623,7 +1681,7 @@ else:
             df_disp = df_feat[keep_cols].T.reset_index()
             df_disp.columns = ["Feature Parameter", "Extracted Value"]
             df_disp["Extracted Value"] = df_disp["Extracted Value"].apply(lambda v: f"{v:.4f}" if isinstance(v, (int, float, np.floating)) else str(v))
-            st.dataframe(df_disp, use_container_width=True, height=280)
+            st.dataframe(df_disp, width="stretch", height=280)
             csv_b = df_feat.to_csv(index=False).encode("utf-8")
             st.download_button("📥 Download Extracted Feature Vector (CSV)", csv_b, f"{active_fid}_features.csv", "text/csv")
 
@@ -1639,10 +1697,10 @@ else:
         )
         has_custom_demo = len(up_demo) > 0
 
-        age_text = f"{int(up_demo['age'])} years" if "age" in up_demo else "54 years (Demo Reference)"
-        sex_text = str(up_demo["sex"]) if "sex" in up_demo else "Male (Demo Reference)"
-        height_text = f"{int(up_demo['height'])} cm" if "height" in up_demo else "172 cm (Demo Reference)"
-        weight_text = f"{int(up_demo['weight'])} kg" if "weight" in up_demo else "74 kg (Demo Reference)"
+        age_text = f"{int(up_demo['age'])} years" if "age" in up_demo else "54 years (Demo / Simulated — Not derived from PPG)"
+        sex_text = str(up_demo["sex"]) if "sex" in up_demo else "Male (Demo / Simulated — Not derived from PPG)"
+        height_text = f"{int(up_demo['height'])} cm" if "height" in up_demo else "172 cm (Demo / Simulated — Not derived from PPG)"
+        weight_text = f"{int(up_demo['weight'])} kg" if "weight" in up_demo else "74 kg (Demo / Simulated — Not derived from PPG)"
         
         if "height" in up_demo and "weight" in up_demo and up_demo["height"] > 0:
             calc_bmi = up_demo["weight"] / ((up_demo["height"] / 100.0) ** 2)
@@ -1650,10 +1708,10 @@ else:
         elif "bmi" in up_demo:
             bmi_text = f"{up_demo['bmi']:.1f} kg/m&sup2;"
         else:
-            bmi_text = "25.0 kg/m&sup2; (Demo Reference)"
+            bmi_text = "25.0 kg/m&sup2; (Demo / Simulated — Not derived from PPG)"
 
         source_text = "Active Upload (Custom Patient Demographics)" if has_custom_demo else (
-            "Active Upload (Waveform only — Demo Demographics)" if is_custom_recording else "Baseline Reference Cohort"
+            "Active Upload (PPG Waveform Only — Demographics are Demo / Simulated)" if is_custom_recording else "Demo / Simulated Reference Cohort"
         )
 
         p_c1, p_c2 = st.columns(2)
@@ -1676,13 +1734,16 @@ else:
             st.markdown(
                 """
                 <div class='dash-card'>
-                    <div class='dash-card-title'>CLINICAL RISK FACTORS & HISTORY</div>
-                    <p><b>Hypertension History:</b> Monitored via Home Oximeter</p>
-                    <p><b>Diabetes Mellitus:</b> Non-diabetic (Fasting Glucose 94 mg/dL)</p>
-                    <p><b>Smoking Status:</b> Former (Cessation > 5 yrs)</p>
-                    <p><b>Family History:</b> Maternal hypertension reported</p>
-                    <p><b>Allergies:</b> No known drug allergies (NKDA)</p>
-                    <p><b>Primary Care Status:</b> Annual wellness screening up to date</p>
+                    <div class='dash-card-title'>
+                        <span>CLINICAL RISK FACTORS & HISTORY</span>
+                        <span style='font-size:0.68rem; color:#f59e0b; font-weight:600;'>Demo / Simulated (Not derived from PPG)</span>
+                    </div>
+                    <p><b>Hypertension History:</b> Monitored via Home Oximeter <i>(Demo / Simulated)</i></p>
+                    <p><b>Diabetes Mellitus:</b> Non-diabetic (Fasting Glucose 94 mg/dL) <i>(Demo / Simulated)</i></p>
+                    <p><b>Smoking Status:</b> Former (Cessation &gt; 5 yrs) <i>(Demo / Simulated)</i></p>
+                    <p><b>Family History:</b> Maternal hypertension reported <i>(Demo / Simulated)</i></p>
+                    <p><b>Allergies:</b> No known drug allergies (NKDA) <i>(Demo / Simulated)</i></p>
+                    <p><b>Primary Care Status:</b> Annual wellness screening up to date <i>(Demo / Simulated)</i></p>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1693,27 +1754,28 @@ else:
     # ==============================================================================
     elif active_tab == "Lab Report":
         st.subheader("🧪 Laboratory Biomarkers & Hematology Report")
-        st.markdown("Detailed serum lipid profile, glycemic markers, and cardiac biomarkers.")
+        st.info("⚠️ **Provenance Notice:** These serum lipid, glycemic, and cardiac biomarkers are **Demo / Simulated (Not derived from PPG)**. They are not estimated by optical PPG sensors unless externally supplied from a verified lab report.")
 
         lab_data = [
-            {"Biomarker": "Total Cholesterol", "Result": "180 mg/dL", "Reference": "< 200 mg/dL", "Status": "NORMAL", "Color": "#10b981"},
-            {"Biomarker": "LDL Cholesterol", "Result": "48 mg/dL", "Reference": "< 100 mg/dL", "Status": "OPTIMAL", "Color": "#10b981"},
-            {"Biomarker": "HDL Cholesterol", "Result": "55 mg/dL", "Reference": "> 40 mg/dL", "Status": "NORMAL", "Color": "#10b981"},
-            {"Biomarker": "Triglycerides", "Result": "386 mg/dL", "Reference": "< 150 mg/dL", "Status": "BORDERLINE ELEVATED", "Color": "#f59e0b"},
-            {"Biomarker": "High-Sensitivity Troponin I", "Result": "< 0.01 ng/mL", "Reference": "< 0.04 ng/mL", "Status": "NORMAL", "Color": "#10b981"},
-            {"Biomarker": "Fasting Blood Glucose", "Result": "92 mg/dL", "Reference": "70–99 mg/dL", "Status": "NORMAL", "Color": "#10b981"},
-            {"Biomarker": "Hemoglobin A1c (HbA1c)", "Result": "5.4%", "Reference": "< 5.7%", "Status": "NORMAL", "Color": "#10b981"},
-            {"Biomarker": "High-Sensitivity CRP", "Result": "1.1 mg/L", "Reference": "< 3.0 mg/L", "Status": "LOW RISK", "Color": "#10b981"},
+            {"Biomarker": "Total Cholesterol", "Result": "180 mg/dL", "Reference": "< 200 mg/dL", "Status": "NORMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "LDL Cholesterol", "Result": "48 mg/dL", "Reference": "< 100 mg/dL", "Status": "OPTIMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "HDL Cholesterol", "Result": "55 mg/dL", "Reference": "> 40 mg/dL", "Status": "NORMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "Triglycerides", "Result": "386 mg/dL", "Reference": "< 150 mg/dL", "Status": "BORDERLINE ELEVATED", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "High-Sensitivity Troponin I", "Result": "< 0.01 ng/mL", "Reference": "< 0.04 ng/mL", "Status": "NORMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "Fasting Blood Glucose", "Result": "92 mg/dL", "Reference": "70–99 mg/dL", "Status": "NORMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "Hemoglobin A1c (HbA1c)", "Result": "5.4%", "Reference": "< 5.7%", "Status": "NORMAL", "Provenance": "Demo / Simulated (Not derived from PPG)"},
+            {"Biomarker": "High-Sensitivity CRP", "Result": "1.1 mg/L", "Reference": "< 3.0 mg/L", "Status": "LOW RISK", "Provenance": "Demo / Simulated (Not derived from PPG)"},
         ]
 
         df_lab = pd.DataFrame(lab_data)
-        st.dataframe(df_lab, use_container_width=True, hide_index=True)
+        st.dataframe(df_lab, width="stretch", hide_index=True)
 
     # ==============================================================================
     # TAB: PATIENT REPORT
     # ==============================================================================
     elif active_tab == "Patient Report":
         st.subheader("📄 Formal Clinical Summary & Patient Triage Document")
+        report_date_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         st.markdown(
             f"""
             <div class='dash-card' style='background:#111622; padding:24px;'>
@@ -1724,14 +1786,14 @@ else:
                     </div>
                     <div style='text-align:right;'>
                         <div><b>Patient ID:</b> <code>{active_fid}</code></div>
-                        <div style='font-size:0.82rem; color:#94a3b8;'>Date: 2026-11-05</div>
+                        <div style='font-size:0.82rem; color:#94a3b8;'>Generated: {report_date_str}</div>
                     </div>
                 </div>
                 <div style='margin-top:16px;'>
                     <p><b>Clinical Findings:</b> Patient pulse wave exhibits regular rhythm at {hr_val} BPM with acceptable Signal Quality Index.</p>
                     <p><b>Calculated Risk Index:</b> <b style='color:#38bdf8;'>{risk_score}/100</b> ({risk_tier_name}).</p>
-                    <p><b>Arterial Compliance:</b> Crest Time ratio and Reflection Index indicate normal elasticity without acute reflection delay.</p>
-                    <p><b>AI Inference:</b> EchoNext 1D CNN + Multi-branch feature fusion model classifies recording as <b>{clf_class}</b> (Vascular Pathology Index: {shd_index}).</p>
+                    <p><b>Arterial Compliance Note <i>(Illustrative / Demo Text — Not derived from PPG)</i>:</b> Crest Time ratio and Reflection Index reference template (illustrative only; does not represent a patient-specific clinical elasticity diagnosis).</p>
+                    <p><b>AI Inference:</b> Multi-Scale Physiological 1D Waveform Encoder + Multi-branch RF fusion classifies recording as <b>{clf_class}</b> (Vascular Pathology Index: {shd_index}).</p>
                 </div>
                 <div style='border-top:1px solid #1e2533; padding-top:12px; margin-top:20px; font-size:0.75rem; color:#64748b;'>
                     * Verified automated triage summary. This document is intended to assist medical evaluation and does not replace diagnostic angiography or 12-lead ECG.
@@ -1754,35 +1816,35 @@ else:
             {"Type": "Calibration Benchmark", "Scenario": "Hypertension — Stage 1 (Simulated)", "Systolic BP": "134 mmHg", "Diastolic BP": "86 mmHg", "Resting HR": "74 BPM", "RMSSD": "36 ms", "Risk Score": "42", "Category": "Moderate Risk"},
             {"Type": "Calibration Benchmark", "Scenario": "Hypertension — Stage 2 (Simulated)", "Systolic BP": "144 mmHg", "Diastolic BP": "93 mmHg", "Resting HR": "82 BPM", "RMSSD": "22 ms", "Risk Score": "68", "Category": "High Risk"},
         ])
-        st.dataframe(sc_df, use_container_width=True, hide_index=True)
+        st.dataframe(sc_df, width="stretch", hide_index=True)
 
     # ==============================================================================
     # TAB: ECHONEXT CNN / AI MODEL (Connected to Actual Deep Waveform & Clinical Model)
     # ==============================================================================
     elif active_tab == "EchoNext CNN":
-        st.subheader("🧠 Multi-Scale 1D CNN Waveform Encoder & Multimodal AI Architecture")
+        st.subheader("🧠 Multi-Scale Physiological 1D Waveform Encoder & Multimodal AI Architecture")
         st.markdown(
             """
-            The Arohan platform integrates a **Two-Branch Deep Learning + Feature Fusion Architecture**:
-            - **Branch A (Structured Physiology):** 75-dimensional physiological feature vector (HRV, crest time, augmentation index, VPG velocity, APG aging index).
-            - **Branch B (Unstructured Waveform Encoder):** Lightweight multi-scale 1D Convolutional Neural Network (CNN) applying temporal filter banks ($k=7, 15, 31$ taps) extracting a 32-D latent embedding directly from raw signals.
+            The Arohan platform integrates a **Two-Branch Feature Fusion + Unsupervised Clustering Architecture**:
+            - **Branch A (Structured Physiology):** Structured physiological feature vector (HRV, crest time, augmentation index, VPG velocity, APG aging index, SQI).
+            - **Branch B (Multi-Scale Physiological 1D Waveform Encoder):** `DeepWaveformEncoder` applying **16 fixed deterministic multi-scale filter kernels** ($k=7, 15, 31$ taps), ReLU activation, global average/max pooling, and a **fixed random projection** into a 32-D latent embedding (**NOT** a trained ResNet-34 and does **not** use backpropagation-based CNN training).
             - **Branch C (Unsupervised K-Means):** Morphological pulse shape soft-affinities trained on 500 Indian Spandan recordings.
             """
         )
 
-        # 1. Live 1D CNN Waveform Pipeline Execution on Active Signal
-        st.markdown("##### 🌊 Live 1D CNN Waveform Processing Pipeline (Branch B)")
+        # 1. Live 1D Waveform Pipeline Execution on Active Signal
+        st.markdown("##### 🌊 Live Multi-Scale 1D Filter-Bank Pipeline (Branch B)")
         w_col1, w_col2 = st.columns([1.5, 2.5])
         with w_col1:
             st.markdown(
                 f"""
                 <div class='dash-card'>
                     <div class='dash-card-title'>WAVEFORM ENCODER PARAMETERS</div>
-                    <div>• Architecture: <b>Multi-Scale Physiological 1D CNN Feature Extractor</b></div>
+                    <div>• Architecture: <b>Multi-Scale Physiological 1D Waveform Encoder</b></div>
                     <div>• Standardized Window: <b>512 samples (resampled, detrended)</b></div>
-                    <div>• Filter Banks: <b>Scale 1 (k=7), Scale 2 (k=15), Scale 3 (k=31)</b></div>
-                    <div>• Temporal Pooling: <b>Global Average + Global Max</b></div>
-                    <div>• Latent Embedding: <b>32-dimensional L2-normalized vector</b></div>
+                    <div>• Filter Banks: <b>16 fixed kernels: Scale 1 (k=7), Scale 2 (k=15), Scale 3 (k=31)</b></div>
+                    <div>• Activation &amp; Pooling: <b>ReLU + Global Average + Global Max</b></div>
+                    <div>• Projection: <b>Fixed random linear projection &rarr; 32-D L2-normalized vector (No backprop CNN training)</b></div>
                     <div>• Supervised Classifier: <b>Random Forest Multimodal Fusion</b></div>
                     <div style='margin-top:10px; color:#38bdf8;'><b>Active Signal:</b> <code>{active_fid}</code></div>
                 </div>
@@ -1856,17 +1918,47 @@ else:
         else:
             st.error(f"Clinical model inference unavailable: {clin_pred_info.get('error', 'Model not loaded')}")
 
-        # 3. Held-out Benchmark Table (Loaded from Model Metadata)
+        # 3. Held-out Benchmark Table (Dynamically Loaded from clinical_cvd_model.joblib / clinical_model_evaluation.json)
         st.markdown("---")
         st.markdown("##### 📊 Held-Out Validation Benchmark (36 Unseen Subjects / 108 Segments)")
-        bench_data = [
-            {"Architecture": "1. Structured-Only Baseline", "Features": "75-D Handcrafted Physiology", "Accuracy": "67.59%", "Sensitivity": "79.37%", "Specificity": "51.11%", "F1-Score": "0.7009", "ROC-AUC": "0.7493"},
-            {"Architecture": "2. Waveform-Only 1D CNN", "Features": "32-D Latent Waveform Embedding", "Accuracy": "62.04%", "Sensitivity": "79.37%", "Specificity": "37.78%", "F1-Score": "0.6963", "ROC-AUC": "0.6990"},
-            {"Architecture": "3. Fused Multimodal (A + B)", "Features": "107-D Concatenated Vector", "Accuracy": "64.81%", "Sensitivity": "95.24%", "Specificity": "22.22%", "F1-Score": "0.7324", "ROC-AUC": "0.6694"},
-            {"Architecture": "4. Hybrid Fused + K-Means", "Features": "117-D Augmented Feature Space", "Accuracy": "67.59%", "Sensitivity": "80.95%", "Specificity": "48.89%", "F1-Score": "0.7368", "ROC-AUC": "0.6868"},
+        comp_results = (loaded_models.get("clinical_bundle") or {}).get("comparison_results")
+        bench_source = "models/clinical_cvd_model.joblib"
+        if not comp_results:
+            eval_json_path = resolve_project_path("reports/clinical_model_evaluation.json")
+            if os.path.exists(eval_json_path):
+                try:
+                    with open(eval_json_path, "r", encoding="utf-8") as fh:
+                        comp_results = json.load(fh)
+                        bench_source = "reports/clinical_model_evaluation.json"
+                except Exception:
+                    comp_results = {}
+
+        bench_specs = [
+            ("Structured_Only", "1. Structured Only", "Structured PPG Physiological Features"),
+            ("Waveform_Only", "2. Waveform Only (1D Filter-Bank)", "32-D Multi-Scale Fixed Filter Embedding"),
+            ("Fused_Multimodal", "3. Fused Multimodal", "Structured Physiology + 32-D Waveform Embedding"),
+            ("Hybrid_KMeans_Fused", "4. Hybrid KMeans Fused", "Multimodal Features + Spandan K-Means Affinities"),
         ]
-        st.dataframe(pd.DataFrame(bench_data), use_container_width=True, hide_index=True)
-        st.caption("ℹ️ Evaluated on the held-out Guilin PPG-BP benchmark cohort across 36 unseen subjects with zero patient data leakage.")
+        bench_data = []
+        if isinstance(comp_results, dict):
+            for key_name, disp_name, feat_desc in bench_specs:
+                m = comp_results.get(key_name)
+                if not isinstance(m, dict):
+                    continue
+                bench_data.append({
+                    "Architecture": disp_name,
+                    "Features": feat_desc,
+                    "Accuracy": f"{float(m.get('accuracy', 0.0)) * 100:.2f}%",
+                    "Sensitivity": f"{float(m.get('recall_sensitivity', 0.0)) * 100:.2f}%",
+                    "Specificity": f"{float(m.get('specificity', 0.0)) * 100:.2f}%",
+                    "F1-Score": f"{float(m.get('f1_score', 0.0)):.4f}",
+                    "ROC-AUC": f"{float(m.get('roc_auc', 0.0)):.4f}",
+                })
+        if bench_data:
+            st.dataframe(pd.DataFrame(bench_data), width="stretch", hide_index=True)
+            st.caption(f"ℹ️ Dynamically loaded from `{bench_source}` — evaluated on the held-out Guilin PPG-BP cohort (36 unseen subjects, zero patient leakage).")
+        else:
+            st.warning("Held-out benchmark comparison results could not be loaded from model metadata.")
 
     # ==============================================================================
     # TAB: RISK ENGINE (Connected to Actual Supervised Prediction & Synthetic Demo)
@@ -2060,6 +2152,7 @@ else:
                 "total_non_invasive_features": len(record.wearable_ppg_features) + len(record.wearable_waveform_embedding) + len(kmeans_info.get("cluster_distances", [0]*5)),
             },
             "clinical_labs": {
+                "provenance": "Demo / Simulated (Not derived from PPG)",
                 "systolic_bp": labs.systolic_bp_mmhg,
                 "diastolic_bp": labs.diastolic_bp_mmhg,
                 "total_cholesterol": labs.total_cholesterol_mg_dl,
@@ -2082,8 +2175,8 @@ else:
 
         profile_options = [
             "Active Recording Only (Single-Channel PPG)",
-            "Multimodal Wearable Profile (PPG + ECG + Rest IMU + Sleep + Cuff Vitals)",
-            "High-Motion + Experimental PTT BP Gate Stress Test",
+            "Demo / Simulated Multimodal Profile (ECG + Rest IMU + Sleep + Demo Vitals)",
+            "Demo / Simulated Stress Test (High-Motion IMU + Experimental PTT BP)",
         ]
         default_idx = profile_options.index(
             st.session_state.get("stage4_profile_mode", profile_options[0])
@@ -2112,7 +2205,7 @@ else:
         s4_source = active_fid if is_custom_recording else f"dashboard_active_signal ({selected_scenario})"
 
         if stage4_mode == profile_options[1]:
-            # Rest IMU (~0.015g dynamic RMS), measured ECG + cuff BP, adherent LifeSnaps-like sleep
+            # Simulated/Demo multimodal profile — explicitly tagged as synthetic (NOT measured clinical devices)
             rng_imu = np.random.default_rng(42)
             s4_accel = np.column_stack([
                 0.012 * np.sin(np.linspace(0, 10, max(len(active_signal), 300))),
@@ -2126,11 +2219,12 @@ else:
                 "sdnn_ms": round(float(feats.get("sdnn_ms", 48.0)), 1),
                 "pat_foot_ms": 276.5,
                 "pat_peak_ms": 348.2,
-                "value_origin": "external_supplied",
-                "source_dataset": "wearable_ecg_profile_demo",
+                "value_origin": "synthetic",
+                "source_dataset": "wearable_ecg_profile_demo (Demo / Simulated)",
                 "sampling_rate_hz": 250.0,
                 "quality_acceptable": True,
                 "quality_score": 0.92,
+                "notes": "Demo / Simulated ECG preset (Not derived from PPG)",
             }
             s4_sleep = {
                 "sleep_duration_hours": 7.1,
@@ -2140,22 +2234,22 @@ else:
                 "adherence_days": 24,
                 "passes_adherence_gate": True,
                 "lifestyle_phenotype_cluster": 0,
-                "value_origin": "external_supplied",
-                "source_dataset": "longitudinal_sleep_demo",
+                "value_origin": "synthetic",
+                "source_dataset": "longitudinal_sleep_demo (Demo / Simulated)",
                 "quality_score": 0.88,
             }
             s4_vitals = {
                 "systolic_bp_mmhg": 122.0,
                 "diastolic_bp_mmhg": 78.0,
-                "bp_origin": "measured_cuff",
+                "bp_origin": "synthetic",
                 "spo2_pct": 98.0,
                 "respiratory_rate_bpm": 15.0,
-                "source_dataset": "external_cuff_reference",
-                "quality_acceptable": True,
-                "quality_score": 0.94,
+                "source_dataset": "external_cuff_reference (Demo / Simulated)",
+                "quality_acceptable": False,
+                "quality_score": 0.0,
             }
         elif stage4_mode == profile_options[2]:
-            # Vigorous motion IMU (>0.30g RMS) + experimental uncalibrated PTT BP (strictly gated out)
+            # Demo vigorous motion IMU (>0.30g RMS) + experimental uncalibrated PTT BP (strictly gated out)
             t_m = np.linspace(0, 20, max(len(active_signal), 300))
             s4_accel = np.column_stack([
                 0.42 * np.sin(2.0 * np.pi * 2.1 * t_m),
@@ -2167,18 +2261,19 @@ else:
                 "rpeak_count": 35,
                 "rmssd_ms": 18.0,
                 "pat_foot_ms": 228.0,
-                "value_origin": "external_supplied",
-                "source_dataset": "motion_ecg_stress_demo",
+                "value_origin": "synthetic",
+                "source_dataset": "motion_ecg_stress_demo (Demo / Simulated)",
                 "sampling_rate_hz": 500.0,
                 "quality_acceptable": True,
                 "quality_score": 0.85,
+                "notes": "Demo / Simulated motion ECG preset (Not derived from PPG)",
             }
             s4_vitals = {
                 "systolic_bp_mmhg": 134.5,
                 "diastolic_bp_mmhg": 84.0,
                 "bp_origin": "experimental_estimate",
                 "spo2_pct": 97.5,
-                "source_dataset": "ptt_experimental_regression",
+                "source_dataset": "ptt_experimental_regression (Demo / Simulated Experimental)",
             }
 
         s4_insights = (
@@ -2205,6 +2300,11 @@ else:
             sex="M",
             bmi=25.0,
         )
+        if stage4_mode != profile_options[0] and s4_record.imu_modality is not None:
+            s4_record.imu_modality.provenance.value_origin = "synthetic"
+            s4_record.imu_modality.provenance.source_dataset = "wearable_imu_preset_demo (Demo / Simulated)"
+        if stage4_mode != profile_options[0]:
+            st.info("ℹ️ **Demo / Simulated Stage 4 Preset Active:** Non-PPG signals (`ECG`, `IMU`, `Sleep`, `PTT/PAT`, `SpO2`, `Vitals`) are simulated demonstration presets and remain explicitly tagged as `synthetic` / `Demo / Simulated` provenance — never actual clinical measurements.")
         s4_engine = GatedMultimodalFusionEngine()
         s4_result = s4_engine.assess(s4_record, original_ppg_prediction=clin_pred_info)
         st.session_state["stage4_record"] = s4_record
@@ -2305,7 +2405,7 @@ else:
 [LOG] Quality Check: SQI evaluation passed (sSQI: {feats.get('sSQI', 0):.3f}, kSQI: {feats.get('kSQI', 0):.3f})
 [LOG] Peak Detection: {feats.get('detected_peaks_count', 0)} systolic peaks identified.
 [LOG] Unsupervised Clustering: Spandan K-Means assigned Cluster {k_log} (k=5).
-[LOG] Deep Waveform Encoder: 1D CNN extracted 32-D latent embedding.
+[LOG] Deep Waveform Encoder: Multi-Scale Physiological 1D Waveform Encoder extracted 32-D fixed filter-bank embedding.
 [LOG] Clinical CVD Model: P(Healthy)={clin_pred_info.get('probability_healthy', 0):.3f}, P(CVD)={clin_pred_info.get('probability_cvd', 0):.3f} -> {clf_class}.
 [LOG] Synthetic Hybrid Demo: Pattern A/B evaluated successfully.
 [LOG] Status: Ready.
@@ -2314,12 +2414,14 @@ else:
         )
     elif active_tab == "History":
         st.subheader("🕒 Historical Recording Log")
+        today_str = datetime.now().strftime("%Y-%m-%d")
         hist_data = [
-            {"Date": "2026-11-05", "Session ID": active_fid, "HR": f"{hr_val} BPM", "BP": f"{bp_val} mmHg", "Risk Score": f"{risk_score}", "Status": risk_tier_name},
-            {"Date": "2026-10-28", "Session ID": "spandan_rec_042", "HR": "67 BPM", "BP": "119/78 mmHg", "Risk Score": "20", "Status": "Low Risk"},
-            {"Date": "2026-10-21", "Session ID": "spandan_rec_018", "HR": "70 BPM", "BP": "120/80 mmHg", "Risk Score": "21", "Status": "Low Risk"},
+            {"Date": today_str, "Session ID": active_fid, "Record Type": "Active Session (Live)", "HR": f"{hr_val} BPM", "BP": f"{bp_val} mmHg", "Risk Score": f"{risk_score}", "Status": risk_tier_name},
+            {"Date": "2026-10-28", "Session ID": "spandan_rec_042 (Demo / Sample Record)", "Record Type": "Demo / Sample Record", "HR": "67 BPM", "BP": "119/78 mmHg", "Risk Score": "20", "Status": "Low Risk (Demo)"},
+            {"Date": "2026-10-21", "Session ID": "spandan_rec_018 (Demo / Sample Record)", "Record Type": "Demo / Sample Record", "HR": "70 BPM", "BP": "120/80 mmHg", "Risk Score": "21", "Status": "Low Risk (Demo)"},
         ]
-        st.dataframe(pd.DataFrame(hist_data), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(hist_data), width="stretch", hide_index=True)
+        st.caption("ℹ️ Top row reflects the active recording session; `spandan_rec_042` and `spandan_rec_018` are static demo/sample records.")
     elif active_tab == "Info":
         st.subheader("ℹ️ Platform Specifications & Regulatory Limitations")
         st.markdown(
@@ -2456,7 +2558,7 @@ else:
 
         col_q1, col_q2 = st.columns([1, 4])
         with col_q1:
-            ask_btn = st.button("🔍 Ask Knowledge Base", type="primary", use_container_width=True)
+            ask_btn = st.button("🔍 Ask Knowledge Base", type="primary", width="stretch")
 
         if ask_btn and user_input.strip():
             with st.spinner("Retrieving verified medical literature and synthesizing model context..."):

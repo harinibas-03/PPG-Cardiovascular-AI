@@ -269,3 +269,73 @@ def test_dashboard_fusion_and_rag_tabs_render():
     at.run()
     assert not at.exception
     assert any("Arohan Medical RAG Assistant" in str(s.value) for s in at.subheader)
+
+
+def test_dashboard_stage4_demo_presets_preserve_simulated_provenance():
+    from streamlit.testing.v1 import AppTest
+
+    app_path = os.path.join(PROJECT_ROOT, "dashboard", "app.py")
+    at = AppTest.from_file(app_path, default_timeout=45)
+    at.session_state["current_page"] = "dashboard"
+    at.session_state["active_nav"] = "Fusion Layers"
+    at.run()
+    assert not at.exception
+
+    # Both Stage 4 demo presets must tag simulated non-PPG sources explicitly as synthetic/demo
+    for preset_label in [
+        "Demo / Simulated Multimodal Profile (ECG + Rest IMU + Sleep + Demo Vitals)",
+        "Demo / Simulated Stress Test (High-Motion IMU + Experimental PTT BP)",
+    ]:
+        sb = [s for s in at.selectbox if s.key == "stage4_profile_select"][0]
+        sb.select(preset_label).run()
+        assert not at.exception
+        rec = at.session_state["stage4_record"]
+        res = at.session_state["stage4_fusion_result"]
+        assert rec.ecg_modality.provenance.value_origin == "synthetic"
+        assert "Demo / Simulated" in rec.ecg_modality.provenance.source_dataset
+        assert rec.imu_modality.provenance.value_origin == "synthetic"
+        assert res["modality_breakdown"]["vitals"]["effective_weight"] == 0.0
+
+        # Navigate back to Main Dashboard: Demo Stage 4 PTT/SpO2 must stay badged Demo / Simulated
+        [b for b in at.button if "Dashboard" in b.label and "Open" not in b.label][0].click().run()
+        assert not at.exception
+        md_main = "\n".join(str(m.value) for m in at.markdown)
+        assert "Demo / Simulated (Stage 4 Preset" in md_main
+        assert "Non-PPG Fields: Demo / Simulated" in md_main
+
+        # Return to Fusion Layers for next preset iteration
+        [b for b in at.button if "Fusion Layers" in b.label][0].click().run()
+        assert not at.exception
+
+    # Verify genuinely measured external Stage 4 telemetry IS labeled Measured with documented provenance
+    sig, fs, feats, emb = _sample_ppg()
+    genuine_rec = build_stage4_patient_record(
+        patient_id="genuine_auricle_probe",
+        ppg_features=feats,
+        waveform_embedding_32d=emb,
+        sampling_rate_hz=fs,
+        ecg_metrics={
+            "heart_rate_bpm": 68.0,
+            "rpeak_count": 28,
+            "rmssd_ms": 44.0,
+            "pat_foot_ms": 268.4,
+            "value_origin": "measured",
+            "source_dataset": "physionet_auricle_v1.0.0",
+            "quality_acceptable": True,
+        },
+        vitals_metrics={
+            "systolic_bp_mmhg": 119.0,
+            "diastolic_bp_mmhg": 76.0,
+            "bp_origin": "measured_cnap",
+            "spo2_pct": 98.5,
+            "source_dataset": "physionet_auricle_v1.0.0",
+            "quality_acceptable": True,
+        },
+    )
+    at.session_state["stage4_record"] = genuine_rec
+    [b for b in at.button if "Dashboard" in b.label and "Open" not in b.label][0].click().run()
+    assert not at.exception
+    md_genuine = "\n".join(str(m.value) for m in at.markdown)
+    assert "Measured (measured: physionet_auricle_v1.0.0)" in md_genuine
+    assert "Measured (measured_cnap: physionet_auricle_v1.0.0)" in md_genuine
+    assert "Mixed PPG + Genuine Wearable Measurements" in md_genuine
